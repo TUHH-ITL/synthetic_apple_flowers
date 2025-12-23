@@ -528,7 +528,7 @@ def create_material(name, color):
 
 
 def create_accurate_flower(params, variant_id):
-    """Assemble complete flower with accurate dimensions"""
+    """Assemble complete flower with dimensions"""
 
     spec = AppleFlowerSpec()
     flower_name = f"Flower_{variant_id:03d}"
