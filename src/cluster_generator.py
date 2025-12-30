@@ -110,6 +110,30 @@ class AccurateFlowerLibrary:
 # ============================================================================
 
 
+def get_pedicel_length(variant_data):
+    """
+    Extract the actual pedicel (stem) length from a flower variant
+
+    The pedicel extends downward from z=0, so we get its length
+    from the bounding box Z extent
+
+    Args:
+        variant_data: Flower variant dict with 'parts' containing 'pedicel'
+
+    Returns:
+        Pedicel length in Blender units (mm)
+    """
+    pedicel = variant_data["parts"]["pedicel"]
+
+    # Get bounding box - pedicel extends from z=0 downward to z=-length
+    bbox = pedicel.bound_box
+    min_z = min(v[2] for v in bbox)
+    max_z = max(v[2] for v in bbox)
+
+    # Length is the absolute Z extent
+    return abs(max_z - min_z)
+
+
 def create_realistic_cluster(flower_library, base_position, cluster_size=5):
     """
     Create realistic apple flower cluster
@@ -120,6 +144,7 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
     - King bloom is at least as developed as other flowers (or more)
     - Secondary flowers arranged around king
     - Tight spacing (~30mm cluster diameter)
+    - Stems (pedicels) converge at branch attachment point
 
     Args:
         flower_library: AccurateFlowerLibrary instance
@@ -160,46 +185,102 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
             king_stage = most_advanced_secondary
 
     # 3. Create king bloom (central, 20% larger)
+    # King bloom goes straight up from attachment point
+    king_variant = flower_library.get_random_variant(king_stage)
+    king_pedicel_length = get_pedicel_length(king_variant)
+    king_scale = 1.2 * random.uniform(0.95, 1.05)  # 20% larger + random variation
+
+    # Stem bottom attachment point (where all stems meet)
+    stem_attachment_point = base_position["position"].copy()
+
+    # IMPORTANT: Account for scale when positioning!
+    # The pedicel will be scaled, so use scaled_length for positioning
+    scaled_king_pedicel_length = king_pedicel_length * king_scale
+
+    # King bloom receptacle (flower origin) position: straight up from attachment
+    king_receptacle_position = stem_attachment_point + Vector(
+        (0, 0, scaled_king_pedicel_length)
+    )
+
+    print(f"  DEBUG: Attachment point: {stem_attachment_point}")
+    print(f"  DEBUG: King receptacle: {king_receptacle_position} (offset: {king_pedicel_length}mm upward)")
+
     king_data = {
-        "position": base_position["position"].copy(),
-        "variant": flower_library.get_random_variant(king_stage),
+        "position": king_receptacle_position,
+        "variant": king_variant,
         "is_king_bloom": True,
-        "scale": 1.2,  # 20% larger
+        "scale": king_scale,
         "rotation_offset": Vector((0, 0, 0)),
         "stage": king_stage,
+        "stem_direction": Vector(
+            (0, 0, -1)
+        ),  # Points downward from receptacle to attachment
     }
     cluster.append(king_data)
 
     # 4. Create secondary flowers (arranged around king)
-    cluster_radius = 0.030  # 30mm = 3cm (realistic cluster size)
+    # Strategy: Position flower heads in a dome around king, then calculate stem directions
+    # to point back to the common attachment point
+    cluster_radius = 30.0  # 30mm = 3cm spacing at flower head level (1 BU = 1mm)
 
     for i, stage in enumerate(secondary_stages):
-        # Arrange in circle around king
+        # Arrange in circle around king at flower head level
         angle = (i / (cluster_size - 1)) * 2 * math.pi
         angle += random.uniform(-0.2, 0.2)  # Slight irregularity
 
-        # Offset from king bloom
-        offset = Vector(
-            (
-                cluster_radius * math.cos(angle),
-                cluster_radius * math.sin(angle),
-                random.uniform(-0.005, 0.005),  # Slight height variation (5mm)
-            )
+        # Get the variant and its pedicel length
+        secondary_variant = flower_library.get_random_variant(stage)
+        secondary_pedicel_length = get_pedicel_length(secondary_variant)
+
+        # Calculate final scale (including random variation)
+        # This must be done HERE so we can position correctly
+        secondary_scale = 1.0 * random.uniform(0.95, 1.05)  # ±5% variation
+        scaled_secondary_pedicel_length = secondary_pedicel_length * secondary_scale
+
+        # STEP 1: Determine where we WANT the flower head to be (target position)
+        # Position in a dome around the king bloom's receptacle
+        # Horizontal offset from king
+        horizontal_offset = Vector(
+            (cluster_radius * math.cos(angle), cluster_radius * math.sin(angle), 0)
         )
 
+        # Vertical offset: slightly lower than king (creates dome shape)
+        vertical_offset = Vector((0, 0, random.uniform(-10.0, -5.0)))  # 5-10mm lower
+
+        # Target position for the flower head (where we want it visually)
+        target_head_position = (
+            king_receptacle_position + horizontal_offset + vertical_offset
+        )
+
+        # STEP 2: Calculate direction from attachment point to target head position
+        # This is the direction the stem should extend
+        direction_from_attachment = target_head_position - stem_attachment_point
+        stem_direction_normalized = direction_from_attachment.normalized()
+
+        # STEP 3: Position receptacle so stem bottom is EXACTLY at attachment point
+        # The receptacle should be at: attachment_point + (stem_direction * SCALED_pedicel_length)
+        # This ensures when the pedicel extends downward by its scaled length, it reaches attachment
+        receptacle_position = stem_attachment_point + (stem_direction_normalized * scaled_secondary_pedicel_length)
+
+        # Stem direction points from receptacle DOWN to attachment (for flower orientation)
+        stem_direction = -stem_direction_normalized
+
+        print(f"  DEBUG: Secondary {i}: Target head at {target_head_position}, receptacle at {receptacle_position}, stem length: {scaled_secondary_pedicel_length:.1f}mm (scale: {secondary_scale:.2f}), stem dir: {stem_direction}")
+
         secondary_data = {
-            "position": base_position["position"] + offset,
-            "variant": flower_library.get_random_variant(stage),
+            "position": receptacle_position,
+            "variant": secondary_variant,
             "is_king_bloom": False,
-            "scale": 1.0,
+            "scale": secondary_scale,  # Use the calculated scale (not 1.0!)
             "rotation_offset": Vector(
                 (
-                    random.uniform(-0.2, 0.2),
-                    random.uniform(-0.2, 0.2),
-                    angle,  # Each flower slightly rotated around stem
+                    0.0,  # No X rotation - would tilt stem away from attachment
+                    0.0,  # No Y rotation - would tilt stem away from attachment
+                    angle,  # Z rotation around stem axis is fine
                 )
             ),
             "stage": stage,
+            "stem_direction": stem_direction,  # Points from receptacle toward attachment (downward)
         }
         cluster.append(secondary_data)
 
@@ -230,6 +311,11 @@ def instance_accurate_flower(variant_data, position_data, parent_tree=None):
     # Duplicate the root (and all children)
     flower_instance = original_root.copy()
 
+    # CRITICAL: Clear the parent from the copy!
+    # The original template flower may have a parent, and copy() preserves it
+    # This was causing the flower's world position to be offset
+    flower_instance.parent = None
+
     # Deep copy all children
     for child in original_root.children:
         child_copy = child.copy()
@@ -243,35 +329,53 @@ def instance_accurate_flower(variant_data, position_data, parent_tree=None):
     # Position
     flower_instance.location = position_data["position"]
 
-    # Rotation - align with branch direction
-    if "direction" in position_data:
+    # Rotation - align stem with its direction
+    # The flower model has pedicel extending in -Z direction from the receptacle (origin)
+    # We need to rotate it so the pedicel points in the correct direction
+    if "stem_direction" in position_data:
+        stem_dir = position_data["stem_direction"]
+        # Create rotation from default -Z direction to desired stem direction
+        # Default direction is (0, 0, -1), we want to rotate to stem_dir
+        default_down = Vector((0, 0, -1))
+        rotation_quat = default_down.rotation_difference(stem_dir)
+        flower_instance.rotation_euler = rotation_quat.to_euler()
+    elif "direction" in position_data:
         direction = position_data["direction"]
-        # Point flower stem along branch
-        flower_instance.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        # Rotate so stem points along the branch direction
+        default_down = Vector((0, 0, -1))
+        rotation_quat = default_down.rotation_difference(direction)
+        flower_instance.rotation_euler = rotation_quat.to_euler()
 
-    # Add rotation offset from cluster placement
-    if "rotation_offset" in position_data:
-        flower_instance.rotation_euler.rotate(Euler(position_data["rotation_offset"]))
+    # DISABLED: This rotation was breaking stem alignment
+    # The rotation around global Z-axis changes the stem direction
+    # causing stem bottoms to not meet at the attachment point
+    # TODO: Implement proper rotation around the stem axis (local Z) if needed
 
-    # Random rotation around stem
-    flower_instance.rotation_euler.rotate(
-        Euler(
-            (
-                random.uniform(-0.15, 0.15),
-                random.uniform(-0.15, 0.15),
-                random.uniform(0, 2 * math.pi),
-            )
-        )
-    )
+    # # ONLY rotate around Z-axis (stem axis) for variation
+    # # X/Y rotation would tilt the stem away from the attachment point
+    # # Extract Z component from rotation_offset if present
+    # z_rotation = 0.0
+    # if "rotation_offset" in position_data:
+    #     z_rotation = position_data["rotation_offset"][2]  # Only use Z component
+    #
+    # # Add random Z rotation for natural variation
+    # z_rotation += random.uniform(0, 2 * math.pi)
+    #
+    # # Apply Z-axis rotation only (around the stem)
+    # flower_instance.rotation_euler.rotate(Euler((0, 0, z_rotation)))
 
-    # Scale (king blooms are larger)
+    # Scale - use the pre-calculated scale from position_data
+    # NOTE: Random variation is already included in position_data["scale"]
+    # from create_realistic_cluster, so don't add more variation here!
     scale = position_data.get("scale", 1.0)
-    scale *= random.uniform(0.95, 1.05)  # ±5% variation
     flower_instance.scale = (scale, scale, scale)
 
     # Parent to tree
     if parent_tree:
         flower_instance.parent = parent_tree
+
+    # Force Blender to update the scene graph AFTER all transformations are applied
+    bpy.context.view_layer.update()
 
     return flower_instance
 
