@@ -145,6 +145,7 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
     - Secondary flowers arranged around king
     - Tight spacing (~30mm cluster diameter)
     - Stems (pedicels) converge at branch attachment point
+    - King bloom points away from branch (not straight up!)
 
     Args:
         flower_library: AccurateFlowerLibrary instance
@@ -184,8 +185,46 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
         else:
             king_stage = most_advanced_secondary
 
-    # 3. Create king bloom (central, 20% larger)
-    # King bloom goes straight up from attachment point
+    # 3. Calculate cluster orientation: king bloom points AWAY from branch
+    branch_direction = base_position["direction"].normalized()
+
+    # Find a perpendicular vector to the branch (points outward from branch)
+    # Start with a random tangent direction
+    if abs(branch_direction.z) < 0.9:
+        # Branch is mostly horizontal, use Z-up as reference
+        tangent = Vector((0, 0, 1)).cross(branch_direction).normalized()
+    else:
+        # Branch is mostly vertical, use X-axis as reference
+        tangent = Vector((1, 0, 0)).cross(branch_direction).normalized()
+
+    # Create a binormal (another perpendicular direction)
+    binormal = branch_direction.cross(tangent).normalized()
+
+    # Random angle around the branch (0 to 360 degrees)
+    theta = random.uniform(0, 2 * math.pi)
+
+    # Random tilt away from branch (30 to 70 degrees from branch direction)
+    # This ensures the flower points somewhat outward, not along the branch
+    tilt_angle = random.uniform(math.radians(30), math.radians(70))
+
+    # Calculate king bloom direction in branch-local coordinates
+    # Component along branch direction (reduced by tilt)
+    along_branch = math.cos(tilt_angle)
+    # Component perpendicular to branch (in the tangent-binormal plane)
+    perp_magnitude = math.sin(tilt_angle)
+
+    # Rotate in the perpendicular plane by theta
+    perp_x = perp_magnitude * math.cos(theta)
+    perp_y = perp_magnitude * math.sin(theta)
+
+    # Combine to get final king bloom direction (points away from branch)
+    king_bloom_direction = (
+        branch_direction * along_branch +
+        tangent * perp_x +
+        binormal * perp_y
+    ).normalized()
+
+    # 4. Create king bloom (central, 20% larger)
     king_variant = flower_library.get_random_variant(king_stage)
     king_pedicel_length = get_pedicel_length(king_variant)
     king_scale = 1.2 * random.uniform(0.95, 1.05)  # 20% larger + random variation
@@ -197,13 +236,14 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
     # The pedicel will be scaled, so use scaled_length for positioning
     scaled_king_pedicel_length = king_pedicel_length * king_scale
 
-    # King bloom receptacle (flower origin) position: straight up from attachment
-    king_receptacle_position = stem_attachment_point + Vector(
-        (0, 0, scaled_king_pedicel_length)
+    # King bloom receptacle position: offset from attachment in king_bloom_direction
+    king_receptacle_position = stem_attachment_point + (
+        king_bloom_direction * scaled_king_pedicel_length
     )
 
     print(f"  DEBUG: Attachment point: {stem_attachment_point}")
-    print(f"  DEBUG: King receptacle: {king_receptacle_position} (offset: {king_pedicel_length}mm upward)")
+    print(f"  DEBUG: King receptacle: {king_receptacle_position}")
+    print(f"  DEBUG: Branch dir: {branch_direction}, King dir: {king_bloom_direction}")
 
     king_data = {
         "position": king_receptacle_position,
@@ -212,15 +252,28 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
         "scale": king_scale,
         "rotation_offset": Vector((0, 0, 0)),
         "stage": king_stage,
-        "stem_direction": Vector(
-            (0, 0, -1)
-        ),  # Points downward from receptacle to attachment
+        "stem_direction": -king_bloom_direction,  # Points from receptacle back to attachment
     }
     cluster.append(king_data)
 
-    # 4. Create secondary flowers (arranged around king)
-    # Strategy: Position flower heads in a dome around king, then calculate stem directions
-    # to point back to the common attachment point
+    # 5. Create secondary flowers (arranged around king)
+    # Strategy: Position flower heads in a dome around king (perpendicular to king bloom axis)
+    # then calculate stem directions to point back to the common attachment point
+
+    # Create a local coordinate system perpendicular to the king bloom's stem
+    # This ensures secondary flowers are arranged symmetrically around the king bloom
+    # regardless of its orientation
+
+    # Find two perpendicular vectors to king_bloom_direction (tangent and binormal)
+    if abs(king_bloom_direction.z) < 0.9:
+        # King bloom is not pointing straight up/down
+        local_tangent = Vector((0, 0, 1)).cross(king_bloom_direction).normalized()
+    else:
+        # King bloom is nearly vertical, use X-axis as reference
+        local_tangent = Vector((1, 0, 0)).cross(king_bloom_direction).normalized()
+
+    local_binormal = king_bloom_direction.cross(local_tangent).normalized()
+
     cluster_radius = 30.0  # 30mm = 3cm spacing at flower head level (1 BU = 1mm)
 
     for i, stage in enumerate(secondary_stages):
@@ -239,17 +292,31 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
 
         # STEP 1: Determine where we WANT the flower head to be (target position)
         # Position in a dome around the king bloom's receptacle
-        # Horizontal offset from king
-        horizontal_offset = Vector(
-            (cluster_radius * math.cos(angle), cluster_radius * math.sin(angle), 0)
+
+        # ASYMMETRY: Random radial distance (not all flowers at exact same radius)
+        radial_variation = random.uniform(0.85, 1.15)  # ±15% variation in distance
+        radius = cluster_radius * radial_variation
+
+        # Position in the plane perpendicular to king bloom using local coordinates
+        perp_offset = (
+            local_tangent * (radius * math.cos(angle)) +
+            local_binormal * (radius * math.sin(angle))
         )
 
-        # Vertical offset: slightly lower than king (creates dome shape)
-        vertical_offset = Vector((0, 0, random.uniform(-10.0, -5.0)))  # 5-10mm lower
+        # ASYMMETRY: Random offset along king bloom axis (creates dome, not flat circle)
+        # Slightly lower than king (5-10mm), but with variation
+        axial_offset = king_bloom_direction * random.uniform(-10.0, -5.0)
+
+        # ASYMMETRY: Random 3D jitter for imperfection
+        jitter = Vector((
+            random.uniform(-3.0, 3.0),
+            random.uniform(-3.0, 3.0),
+            random.uniform(-3.0, 3.0)
+        ))
 
         # Target position for the flower head (where we want it visually)
         target_head_position = (
-            king_receptacle_position + horizontal_offset + vertical_offset
+            king_receptacle_position + perp_offset + axial_offset + jitter
         )
 
         # STEP 2: Calculate direction from attachment point to target head position
