@@ -1,0 +1,7 @@
+.c*
+.v*
+
+# Ignore Python cache files
+src/__pycache__/
+
+
