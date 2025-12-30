@@ -17,6 +17,23 @@ from .cluster_generator import (
 # Import main components for easy access
 from .flower_generator import AppleFlowerSpec, generate_accurate_library
 
+# Import material setup functions
+from .material_setup import (
+    assign_materials_to_tree,
+    create_bark_material,
+    create_leaf_material,
+    create_petal_material,
+)
+
+# Import UV mapping functions
+from .uv_mapping import apply_leaf_uv_mapping, get_leaf_uv_rect, print_uv_mapping_info
+from .petal_uv_mapping import (
+    apply_petal_uv_planar,
+    apply_petal_uv_to_flower,
+    get_petal_uv_rect,
+    print_petal_uv_info,
+)
+
 # Define what's available when doing: from oskar_trees import *
 __all__ = [
     # Flower generation
@@ -30,6 +47,19 @@ __all__ = [
     "create_realistic_cluster",
     "place_accurate_flowers_on_tree",
     "instance_accurate_flower",
+    # Material setup
+    "create_bark_material",
+    "create_leaf_material",
+    "create_petal_material",
+    "assign_materials_to_tree",
+    # UV mapping
+    "apply_leaf_uv_mapping",
+    "get_leaf_uv_rect",
+    "print_uv_mapping_info",
+    "apply_petal_uv_planar",
+    "apply_petal_uv_to_flower",
+    "get_petal_uv_rect",
+    "print_petal_uv_info",
 ]
 
 print(f"Blooming Apple Trees Generation package v{__version__} loaded")

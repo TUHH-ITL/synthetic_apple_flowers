@@ -15,7 +15,7 @@ project_root = Path(bpy.data.filepath).parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
-from src import AccurateFlowerLibrary, place_accurate_flowers_on_tree
+from src import AccurateFlowerLibrary, assign_materials_to_tree, place_accurate_flowers_on_tree
 
 
 def clear_scene():
@@ -25,60 +25,6 @@ def clear_scene():
     print("  Scene cleared")
 
 
-def create_apple_leaf_material():
-    """
-    Create a realistic apple leaf material with texture
-    """
-    mat_name = "AppleLeafMaterial"
-
-    # Check if material already exists
-    if mat_name in bpy.data.materials:
-        return bpy.data.materials[mat_name]
-
-    mat = bpy.data.materials.new(mat_name)
-    mat.use_nodes = True
-    nodes = mat.node_tree.nodes
-    nodes.clear()
-
-    # Create shader nodes
-    node_output = nodes.new("ShaderNodeOutputMaterial")
-    node_bsdf = nodes.new("ShaderNodeBsdfPrincipled")
-
-    # Apple leaf green color
-    # Young spring leaves: lighter green (0.3, 0.6, 0.2)
-    # Mature leaves: darker green (0.15, 0.4, 0.1)
-    node_bsdf.inputs["Base Color"].default_value = (0.2, 0.5, 0.15, 1.0)
-    node_bsdf.inputs["Roughness"].default_value = 0.7  # Matte surface
-
-    # Subsurface scattering (try both old and new parameter names)
-    try:
-        node_bsdf.inputs["Subsurface Weight"].default_value = 0.1
-    except KeyError:
-        try:
-            node_bsdf.inputs["Subsurface"].default_value = 0.1
-        except KeyError:
-            pass  # Skip if not available
-
-    # Subsurface color (optional, may not be in all versions)
-    try:
-        node_bsdf.inputs["Subsurface Color"].default_value = (0.4, 0.7, 0.3, 1.0)
-    except KeyError:
-        pass  # Not critical
-
-    # Specular
-    try:
-        node_bsdf.inputs["Specular IOR Level"].default_value = 0.2
-    except KeyError:
-        try:
-            node_bsdf.inputs["Specular"].default_value = 0.2
-        except KeyError:
-            pass
-
-    # Link nodes
-    mat.node_tree.links.new(node_bsdf.outputs["BSDF"], node_output.inputs["Surface"])
-
-    print("  ✓ Created apple leaf material")
-    return mat
 
 
 def test_tree_with_custom_sapling_leaves():
@@ -91,11 +37,11 @@ def test_tree_with_custom_sapling_leaves():
     print("=" * 60)
 
     # Step 1: Clear scene
-    print("\n[1/5] Clearing scene...")
+    print("\n[1/6] Clearing scene...")
     clear_scene()
 
     # Step 2: Generate flower library
-    print("\n[2/5] Generating flower library...")
+    print("\n[2/6] Generating flower library...")
     library = AccurateFlowerLibrary()
     library.generate(num_variants=30)
 
@@ -104,7 +50,7 @@ def test_tree_with_custom_sapling_leaves():
         print(f"    - {stage:15s}: {len(variants):2d} variants")
 
     # Step 3: Generate tree with CUSTOMIZED leaves
-    print("\n[3/5] Generating tree with customized Sapling leaves...")
+    print("\n[3/6] Generating tree with customized Sapling leaves...")
 
     bpy.ops.curve.tree_add(
         # Tree structure
@@ -147,31 +93,14 @@ def test_tree_with_custom_sapling_leaves():
     tree.name = "AppleTree_CustomLeaves"
     print(f"  ✓ Tree created: {tree.name}")
 
-    # Step 4: Apply custom material to leaves
-    print("\n[4/5] Applying custom apple leaf material...")
-
     # Convert to mesh first
     bpy.ops.object.select_all(action="DESELECT")
     tree.select_set(True)
     bpy.context.view_layer.objects.active = tree
     bpy.ops.object.convert(target="MESH")
 
-    # Create and apply material
-    leaf_material = create_apple_leaf_material()
-
-    # Apply material to tree (leaves and branches will both get it)
-    # In a more advanced setup, you could separate leaf faces and apply different materials
-    if tree.data.materials:
-        # Replace first material
-        tree.data.materials[0] = leaf_material
-    else:
-        # Add material
-        tree.data.materials.append(leaf_material)
-
-    print("  ✓ Material applied")
-
-    # Step 5: Place flowers
-    print("\n[5/5] Placing flowers on tree...")
+    # Step 4: Place flowers
+    print("\n[4/6] Placing flowers on tree...")
 
     flowers = place_accurate_flowers_on_tree(
         tree,
@@ -179,6 +108,10 @@ def test_tree_with_custom_sapling_leaves():
         target_clusters=12,
         cluster_size_range=(4, 6),
     )
+
+    # Step 5: Apply PBR materials with textures
+    print("\n[5/6] Applying PBR materials with 4K textures...")
+    assign_materials_to_tree(tree, flowers)
 
     # Results
     num_flowers = len(flowers)
