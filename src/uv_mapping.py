@@ -227,9 +227,9 @@ def print_uv_mapping_info():
     """
     Print information about the UV mapping setup
     """
-    print(f"\nLeaf UV Mapping Configuration:")
+    print("\nLeaf UV Mapping Configuration:")
     print(f"  Texture size: {TEXTURE_WIDTH}x{TEXTURE_HEIGHT}")
-    print(f"  Leaf size: {LEAF_WIDTH}x{LEAF_HEIGHT}")
+    print(f"  Leaf sizes: {min(LEAF_WIDTHS)}x{min(LEAF_HEIGHTS)} to {max(LEAF_WIDTHS)}x{max(LEAF_HEIGHTS)} (variable)")
     print(f"  Number of leaf variations: {len(LEAF_POSITIONS)}")
     print(f"\nLeaf UV rectangles:")
 
