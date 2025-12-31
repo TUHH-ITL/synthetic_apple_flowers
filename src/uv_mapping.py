@@ -13,37 +13,73 @@ import bmesh
 TEXTURE_WIDTH = 4096
 TEXTURE_HEIGHT = 4096
 
-# Leaf rectangle size
+# Leaf rectangle size (default width - individual widths vary slightly)
 LEAF_WIDTH = 520
-LEAF_HEIGHT = 780
 
 # Top-left corners of 25 leaf variations (x, y in pixels)
+# These positions are ADJUSTED to the actual content bounds (cropped to remove transparency)
 LEAF_POSITIONS = [
-    (285, 124),
-    (1052, 124),
-    (1838, 93),
-    (2575, 31),
-    (3392, 0),
-    (292, 873),
-    (1064, 892),
-    (1857, 971),
-    (2581, 842),
-    (3373, 786),
-    (297, 1665),
-    (1052, 1690),
-    (1807, 1684),
-    (2587, 1703),
-    (3280, 1572),
-    (253, 2463),
-    (1027, 2432),
-    (1813, 2488),
-    (2544, 2462),
+    (355, 254),
+    (1111, 214),
+    (1884, 139),
+    (2614, 166),
+    (3469, 200),
+    (386, 1038),
+    (1159, 1052),
+    (1938, 1057),
+    (2675, 1068),
+    (3482, 1106),
+    (349, 1807),
+    (1162, 1775),
+    (1942, 1775),
+    (2712, 1842),
+    (3384, 1900),
+    (370, 2619),
+    (1148, 2654),
+    (1940, 2646),
+    (2675, 2633),
     (520, 2353),
-    (216, 3126),
-    (1022, 3107),
-    (1788, 3095),
-    (2532, 3169),
-    (3318, 3212),
+    (360, 3416),
+    (1155, 3428),
+    (1915, 3513),
+    (2674, 3514),
+    (3428, 3431),
+]
+
+# Height of each leaf variation (cropped to actual content)
+LEAF_HEIGHTS = [
+    510,  # Leaf 0
+    642,  # Leaf 1
+    734,  # Leaf 2
+    591,  # Leaf 3
+    486,  # Leaf 4
+    592,  # Leaf 5
+    604,  # Leaf 6
+    541,  # Leaf 7
+    554,  # Leaf 8
+    425,  # Leaf 9
+    558,  # Leaf 10
+    605,  # Leaf 11
+    635,  # Leaf 12
+    554,  # Leaf 13
+    400,  # Leaf 14
+    431,  # Leaf 15
+    380,  # Leaf 16
+    411,  # Leaf 17
+    424,  # Leaf 18
+    660,  # Leaf 19
+    433,  # Leaf 20
+    459,  # Leaf 21
+    313,  # Leaf 22
+    402,  # Leaf 23
+    561,  # Leaf 24
+]
+
+# Width of each leaf variation (for future use if needed)
+LEAF_WIDTHS = [
+    337, 412, 446, 437, 390, 372, 343, 379, 318, 279,
+    327, 316, 315, 286, 328, 291, 295, 296, 270, 141,
+    302, 263, 313, 402, 321,
 ]
 
 
@@ -71,6 +107,8 @@ def get_leaf_uv_rect(leaf_index):
     """
     Get UV rectangle for a specific leaf variation
 
+    Uses the actual content bounds (cropped to visible pixels) for each leaf
+
     Args:
         leaf_index: Index of leaf variation (0-24)
 
@@ -81,13 +119,15 @@ def get_leaf_uv_rect(leaf_index):
         raise ValueError(f"Leaf index {leaf_index} out of range (0-{len(LEAF_POSITIONS)-1})")
 
     x, y = LEAF_POSITIONS[leaf_index]
+    width = LEAF_WIDTHS[leaf_index]
+    height = LEAF_HEIGHTS[leaf_index]
 
     # Convert corners to UV space
     # Top-left corner
     u_min, v_max = pixel_to_uv(x, y)
 
     # Bottom-right corner (add width/height)
-    u_max, v_min = pixel_to_uv(x + LEAF_WIDTH, y + LEAF_HEIGHT)
+    u_max, v_min = pixel_to_uv(x + width, y + height)
 
     return (u_min, v_min, u_max, v_max)
 
@@ -148,15 +188,17 @@ def apply_leaf_uv_mapping(tree_obj, material_slot_index=1):
 
             if len(face.loops) == 4:
                 # Quad face (typical for leaves)
+                # Rotate 270 degrees (or -90 degrees) to align stem-to-tip with texture bottom-to-top
+                # This maps: loop 0->bottom-left, loop 1->top-left, loop 2->top-right, loop 3->bottom-right
                 face.loops[0][uv_layer_bm].uv = (u_min, v_min)
-                face.loops[1][uv_layer_bm].uv = (u_max, v_min)
+                face.loops[1][uv_layer_bm].uv = (u_min, v_max)
                 face.loops[2][uv_layer_bm].uv = (u_max, v_max)
-                face.loops[3][uv_layer_bm].uv = (u_min, v_max)
+                face.loops[3][uv_layer_bm].uv = (u_max, v_min)
             elif len(face.loops) == 3:
                 # Triangle face
                 face.loops[0][uv_layer_bm].uv = (u_min, v_min)
-                face.loops[1][uv_layer_bm].uv = (u_max, v_min)
-                face.loops[2][uv_layer_bm].uv = ((u_min + u_max) / 2, v_max)
+                face.loops[1][uv_layer_bm].uv = (u_min, v_max)
+                face.loops[2][uv_layer_bm].uv = (u_max, (v_min + v_max) / 2)
             else:
                 # N-gon - use simple mapping
                 for i, loop in enumerate(face.loops):

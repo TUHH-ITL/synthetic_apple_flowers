@@ -15,7 +15,11 @@ project_root = Path(bpy.data.filepath).parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
-from src import AccurateFlowerLibrary, assign_materials_to_tree, place_accurate_flowers_on_tree
+from src import (
+    AccurateFlowerLibrary,
+    assign_materials_to_tree,
+    place_accurate_flowers_on_tree,
+)
 
 
 def clear_scene():
@@ -23,8 +27,6 @@ def clear_scene():
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete()
     print("  Scene cleared")
-
-
 
 
 def test_tree_with_custom_sapling_leaves():
@@ -61,8 +63,8 @@ def test_tree_with_custom_sapling_leaves():
         # Shape
         leafShape="rect",  # we get the ovate look from the texture
         # Size (apple leaves are 5-12cm, we scale appropriately)
-        leafScale=60.0,  # Overall scale relative to tree
-        leafScaleX=0.6,  # Make slightly wider (ovate shape)
+        leafScale=54.0,  # Overall scale relative to tree (reduced by 10% for shorter leaves)
+        leafScaleX=0.9,  # Make thicker (increased by 50% from 0.6 for wider/thicker leaves)
         leafScaleT=0.2,  # Moderate taper toward tip
         leafScaleV=0.2,  # 30% size variation between leaves
         # Distribution
@@ -111,7 +113,7 @@ def test_tree_with_custom_sapling_leaves():
 
     # Step 5: Apply PBR materials with textures
     print("\n[5/6] Applying PBR materials with 4K textures...")
-    assign_materials_to_tree(tree, flowers)
+    assign_materials_to_tree(tree, flowers, petal_pink_level="medium")
 
     # Results
     num_flowers = len(flowers)
@@ -136,10 +138,5 @@ def test_tree_with_custom_sapling_leaves():
     return tree, flowers
 
 
-# ============================================================================
-# MAIN EXECUTION
-# ============================================================================
-
 if __name__ == "__main__":
-    # Generate single tree with custom leaves
     tree, flowers = test_tree_with_custom_sapling_leaves()

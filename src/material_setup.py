@@ -195,7 +195,7 @@ def create_leaf_material():
     # Translucency texture
     node_translucency = nodes.new("ShaderNodeTexImage")
     node_translucency.image = bpy.data.images.load(str(textures["translucency"]))
-    node_translucency.image.colorspace_settings.name = "Non-Color"
+    node_translucency.image.colorspace_settings.name = "sRGB"
     node_translucency.location = (-800, -400)
 
     # Multiply translucency and opacity for translucent effect
@@ -261,7 +261,11 @@ def create_petal_material(pink_level="medium"):
     nodes.clear()
 
     # Get texture paths based on pink level
-    assets_dir = get_project_root() / "assets" / f"petal_pink_{pink_level}"
+    # Note: "white" uses different folder name
+    if pink_level == "white":
+        assets_dir = get_project_root() / "assets" / "petal_white"
+    else:
+        assets_dir = get_project_root() / "assets" / f"petal_pink_{pink_level}"
 
     # Map pink levels to base color filenames
     base_color_files = {
@@ -272,10 +276,10 @@ def create_petal_material(pink_level="medium"):
     }
 
     translucency_files = {
-        "white": "translucency_white.png",
+        "white": "translucency_map_white.png",
         "light": "translucency_pink.png",
         "medium": "translucency_pink.png",
-        "heavy": "translucency_pink.png",
+        "heavy": "translucency_heavy_pink.png",
     }
 
     textures = {
@@ -327,7 +331,7 @@ def create_petal_material(pink_level="medium"):
     # Translucency texture
     node_translucency = nodes.new("ShaderNodeTexImage")
     node_translucency.image = bpy.data.images.load(str(textures["translucency"]))
-    node_translucency.image.colorspace_settings.name = "Non-Color"
+    node_translucency.image.colorspace_settings.name = "sRGB"
     node_translucency.location = (-800, -400)
 
     # Multiply translucency and opacity for translucent effect
