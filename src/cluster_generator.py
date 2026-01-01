@@ -383,10 +383,14 @@ def instance_accurate_flower(variant_data, position_data, parent_tree=None):
     # This was causing the flower's world position to be offset
     flower_instance.parent = None
 
-    # Deep copy all children
+    # Deep copy all children with unique mesh data for shape diversity
     for child in original_root.children:
         child_copy = child.copy()
-        child_copy.data = child.data  # Share mesh data (memory efficient!)
+        # Make mesh data unique for shape diversity (not shared)
+        if child.type == 'MESH' and child.data:
+            child_copy.data = child.data.copy()
+        else:
+            child_copy.data = child.data  # Non-mesh data can be shared
         bpy.context.collection.objects.link(child_copy)
         child_copy.parent = flower_instance
 

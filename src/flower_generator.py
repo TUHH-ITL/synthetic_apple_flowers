@@ -10,6 +10,9 @@ import bmesh
 import bpy
 from mathutils import Vector
 
+# Import PBR material functions
+from .material_setup import create_petal_material
+
 # ============================================================================
 # ACCURATE MEASUREMENTS (in millimeters)
 # ============================================================================
@@ -18,9 +21,9 @@ from mathutils import Vector
 class AppleFlowerSpec:
     """Real-world apple blossom measurements"""
 
-    # Petals
-    PETAL_LENGTH = (18, 25)  # mm
-    PETAL_WIDTH = (10, 18)  # mm
+    # Petals - dimensions for realistic roundish/obovate shape
+    PETAL_LENGTH = (15, 25)  # mm
+    PETAL_WIDTH_RATIO = (0.65, 0.85)  # width-to-length ratio for realistic variation
     PETAL_THICKNESS = (0.2, 0.4)  # mm
 
     # Stamens
@@ -101,10 +104,11 @@ def evaluate_bspline(control_points, t):
 # ============================================================================
 
 
-def create_petal_object(params, petal_id, base_length, base_width, name="Petal"):
+def create_petal_object(params, petal_id, base_length, base_width_ratio, name="Petal"):
     """Create oval/obovate petal with accurate dimensions
 
     Uses flower-level base dimensions with only ±5% per-petal variation
+    Width is calculated from length * width_ratio for realistic roundish/obovate shapes
     Stage-specific curvature: pink_bud=very convex, early_bloom=moderately convex, full_bloom=slight convex/concave
     """
 
@@ -113,7 +117,7 @@ def create_petal_object(params, petal_id, base_length, base_width, name="Petal")
 
     # Use flower-level base dimensions with only ±5% per-petal variation
     length = base_length * random.uniform(0.95, 1.05)
-    width = base_width * random.uniform(0.95, 1.05)
+    width = length * base_width_ratio * random.uniform(0.95, 1.05)  # Width derived from length and ratio
 
     # Pink buds: shorter petals (1/3 to 2/3 of normal size)
     if stage == "pink_bud":
@@ -202,6 +206,24 @@ def create_petal_object(params, petal_id, base_length, base_width, name="Petal")
 
         all_verts.append(row_verts)
 
+    # Add subtle mesh noise for organic variation (similar to fold)
+    # Random noise intensity per petal
+    noise_intensity = random.uniform(0.05, 0.15)  # mm
+    noise_scale = random.uniform(8.0, 15.0)  # Frequency of noise
+
+    # Apply noise displacement to all vertices
+    for row in all_verts:
+        for vert in row:
+            # Use vertex position for noise sampling (pseudo-random based on position)
+            noise_x = math.sin(vert.co.x * noise_scale + vert.co.y * noise_scale * 0.7) * noise_intensity
+            noise_y = math.cos(vert.co.x * noise_scale * 0.6 + vert.co.y * noise_scale) * noise_intensity
+            noise_z = math.sin(vert.co.x * noise_scale * 0.8 + vert.co.y * noise_scale * 1.2) * noise_intensity * 0.5
+
+            # Apply noise displacement
+            vert.co.x += noise_x
+            vert.co.y += noise_y
+            vert.co.z += noise_z
+
     # Create faces connecting the rows
     for i in range(len(all_verts) - 1):
         for j in range(subdivisions_across - 1):
@@ -217,9 +239,16 @@ def create_petal_object(params, petal_id, base_length, base_width, name="Petal")
 
     obj = bpy.data.objects.new(f"{name}_{petal_id}", mesh)
 
-    # Color gradient: white to pale pink
-    color = params["color"]
-    mat = create_material(f"Petal_Mat_{petal_id}", color + (1.0,))
+    # Use PBR materials from material_setup.py
+    # Pink level based on flower stage for realistic appearance
+    if stage == "pink_bud":
+        pink_level = "heavy"  # Deep pink for closed buds
+    elif stage == "early_bloom":
+        pink_level = "light"  # Light pink for opening flowers
+    else:  # full_bloom
+        pink_level = "white"  # Nearly white for fully open flowers
+
+    mat = create_petal_material(pink_level=pink_level)
     obj.data.materials.append(mat)
 
     for poly in mesh.polygons:
@@ -537,7 +566,8 @@ def create_accurate_flower(params, variant_id):
 
     # Generate flower-level base dimensions (all petals similar size)
     base_petal_length = random_range(spec.PETAL_LENGTH, variation=0.25)
-    base_petal_width = random_range(spec.PETAL_WIDTH, variation=0.25)
+    # Width ratio determines petal roundness (0.65=elongated obovate, 0.85=nearly circular)
+    base_width_ratio = random.uniform(*spec.PETAL_WIDTH_RATIO)
 
     # 1. Pedicel
     parts["pedicel"] = create_pedicel_object(params, f"{flower_name}_Pedicel")
@@ -578,7 +608,7 @@ def create_accurate_flower(params, variant_id):
 
     for i in range(5):
         petal = create_petal_object(
-            params, i, base_petal_length, base_petal_width, f"{flower_name}_Petal"
+            params, i, base_petal_length, base_width_ratio, f"{flower_name}_Petal"
         )
         angle = (i / 5) * 2 * math.pi + (math.pi / 5)
         angle += random.uniform(-0.1, 0.1)
@@ -691,12 +721,33 @@ def generate_accurate_library(num_variants=30):
     bpy.context.scene.collection.children.link(collection)
 
     variants = []
-    # Updated stage distribution: removed tight_bud
-    stages = [
-        ("pink_bud", 0),  # Closed pink/red buds
-        ("early_bloom", 1),  # Opening, curving inward
-        ("full_bloom", 0),  # Fully open, curving outward
+    # Stage distribution based on num_variants parameter
+    # Distribution: 20% pink_bud, 40% early_bloom, 40% full_bloom
+    stage_distribution = [
+        ("pink_bud", 0.20),  # Closed pink/red buds
+        ("early_bloom", 0.40),  # Opening, curving inward
+        ("full_bloom", 0.40),  # Fully open, curving outward
     ]
+
+    # Calculate actual counts, ensuring at least 1 of each stage
+    stages = []
+    allocated = 0
+    for stage, ratio in stage_distribution:
+        count = max(1, int(num_variants * ratio))
+        stages.append((stage, count))
+        allocated += count
+
+    # If we allocated too many due to rounding, reduce from largest group
+    if allocated > num_variants:
+        max_idx = max(range(len(stages)), key=lambda i: stages[i][1])
+        stage, count = stages[max_idx]
+        stages[max_idx] = (stage, count - (allocated - num_variants))
+
+    # If we allocated too few, add to largest group
+    elif allocated < num_variants:
+        max_idx = max(range(len(stages)), key=lambda i: stages[i][1])
+        stage, count = stages[max_idx]
+        stages[max_idx] = (stage, count + (num_variants - allocated))
 
     variant_id = 0
     for stage, count in stages:

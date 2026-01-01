@@ -5,6 +5,7 @@ Creates PBR materials using 4K texture maps from assets folder
 """
 
 from pathlib import Path
+import random
 import bpy
 
 
@@ -300,8 +301,46 @@ def create_petal_material(pink_level="medium"):
     # Base Color
     node_base_color = nodes.new("ShaderNodeTexImage")
     node_base_color.image = bpy.data.images.load(str(textures["base_color"]))
-    node_base_color.location = (-400, 400)
-    links.new(node_base_color.outputs["Color"], node_bsdf.inputs["Base Color"])
+    node_base_color.location = (-600, 400)
+
+    # Add color adjustments based on pink level
+    if pink_level == "heavy":
+        # EXTREME color boost for pink buds - deep pink to vibrant red
+        node_color_boost = nodes.new("ShaderNodeHueSaturation")
+        node_color_boost.location = (-400, 400)
+        # Strong shift hue towards red: -0.08 to -0.03 (negative = towards red)
+        node_color_boost.inputs["Hue"].default_value = 0.5 + random.uniform(-0.08, -0.03)
+        # EXTREME saturation increase: 2.2x to 3.5x for ultra-intense color
+        node_color_boost.inputs["Saturation"].default_value = random.uniform(2.2, 3.5)
+        # Strong value increase for vibrancy: 1.2x to 1.5x
+        node_color_boost.inputs["Value"].default_value = random.uniform(1.2, 1.5)
+
+        links.new(node_base_color.outputs["Color"], node_color_boost.inputs["Color"])
+
+        # Then add subtle per-petal randomization on top
+        node_hue_sat = nodes.new("ShaderNodeHueSaturation")
+        node_hue_sat.location = (-200, 400)
+        hue_shift = random.uniform(-0.015, 0.015)
+        node_hue_sat.inputs["Hue"].default_value = 0.5 + hue_shift
+        node_hue_sat.inputs["Saturation"].default_value = random.uniform(0.95, 1.05)
+        node_hue_sat.inputs["Value"].default_value = 1.0
+
+        links.new(node_color_boost.outputs["Color"], node_hue_sat.inputs["Color"])
+        links.new(node_hue_sat.outputs["Color"], node_bsdf.inputs["Base Color"])
+    else:
+        # Subtle hue randomization for light/medium/white levels
+        node_hue_sat = nodes.new("ShaderNodeHueSaturation")
+        node_hue_sat.location = (-200, 400)
+        # Subtle hue shift: ±0.02 (on 0-1 scale, where 0.5 = no change)
+        hue_shift = random.uniform(-0.02, 0.02)
+        node_hue_sat.inputs["Hue"].default_value = 0.5 + hue_shift
+        # Slight saturation variation: ±5%
+        sat_variation = random.uniform(0.95, 1.05)
+        node_hue_sat.inputs["Saturation"].default_value = sat_variation
+        node_hue_sat.inputs["Value"].default_value = 1.0  # No value change
+
+        links.new(node_base_color.outputs["Color"], node_hue_sat.inputs["Color"])
+        links.new(node_hue_sat.outputs["Color"], node_bsdf.inputs["Base Color"])
 
     # Normal Map
     node_normal_map = nodes.new("ShaderNodeNormalMap")
@@ -361,7 +400,7 @@ def create_petal_material(pink_level="medium"):
     return mat
 
 
-def assign_materials_to_tree(tree_obj, flower_objects=None, apply_leaf_uvs=True, petal_pink_level="medium"):
+def assign_materials_to_tree(tree_obj, flower_objects=None, apply_leaf_uvs=True, petal_pink_level=None):
     """
     Assign appropriate materials to tree and flowers
 
@@ -369,14 +408,15 @@ def assign_materials_to_tree(tree_obj, flower_objects=None, apply_leaf_uvs=True,
         tree_obj: The tree mesh object
         flower_objects: List of flower objects (optional)
         apply_leaf_uvs: Whether to apply UV mapping to leaves (default: True)
-        petal_pink_level: Pink level for petals - "white", "light", "medium", or "heavy" (default: "medium")
+        petal_pink_level: DEPRECATED - Petals now use stage-based materials set in flower_generator.py.
+                         This parameter is ignored to preserve stage-based coloring.
     """
     print("\n[Assigning Materials]")
 
     # Create materials
     bark_mat = create_bark_material()
     leaf_mat = create_leaf_material()
-    petal_mat = create_petal_material(pink_level=petal_pink_level)
+    # Note: Petal materials are now set per-stage in flower_generator.py, not here
 
     # Assign materials to tree
     # Sapling trees typically have 2 material slots: 0=bark, 1=leaves
@@ -424,7 +464,7 @@ def assign_materials_to_tree(tree_obj, flower_objects=None, apply_leaf_uvs=True,
             # Fallback: leaves might be in material slot 1 of main tree
             apply_leaf_uv_mapping(tree_obj, material_slot_index=1)
 
-    # Assign petal material and UV mapping to all flower parts
+    # Apply UV mapping to petals (materials are already set per-stage in flower_generator.py)
     if flower_objects:
         from .petal_uv_mapping import apply_petal_uv_planar
 
@@ -434,17 +474,19 @@ def assign_materials_to_tree(tree_obj, flower_objects=None, apply_leaf_uvs=True,
             if hasattr(flower_obj, "children"):
                 for child in flower_obj.children:
                     if child.type == "MESH" and "petal" in child.name.lower():
-                        # Assign material
-                        if child.data.materials:
-                            child.data.materials[0] = petal_mat
-                        else:
-                            child.data.materials.append(petal_mat)
+                        # Make mesh data unique (unlink from shared instances)
+                        if child.data.users > 1:
+                            child.data = child.data.copy()
 
-                        # Apply UV mapping
+                        # Materials are already correctly set in flower_generator.py based on flower stage
+                        # (pink_bud->heavy, early_bloom->light, full_bloom->white)
+                        # DO NOT override them here!
+
+                        # Apply UV mapping only
                         apply_petal_uv_planar(child)
                         petal_count += 1
 
-        print(f"  ✓ Assigned petal material to {len(flower_objects)} flower instances")
+        print(f"  ✓ Preserved stage-based petal materials for {len(flower_objects)} flower instances")
         print(f"  ✓ Applied UV mapping to {petal_count} petals")
 
     print("  ✓ Material assignment complete!")

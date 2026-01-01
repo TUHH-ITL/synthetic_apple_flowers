@@ -67,7 +67,7 @@ PINK_LEVELS = ["white", "light", "medium", "heavy"]
 # Orchard layout (in millimeters, since 1 BU = 1mm)
 ORCHARD_LAYOUT = {
     "rows": 2,
-    "trees_per_row": 4,
+    "trees_per_row": 2,
     "row_spacing": 3000.0,  # 3m between rows
     "tree_spacing": 1000.0,  # 1m between trees in a row
     "position_jitter": 100.0,  # Random position offset (±100mm)
