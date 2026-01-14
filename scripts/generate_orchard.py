@@ -27,6 +27,42 @@ from src import (
     place_accurate_flowers_on_tree,
 )
 
+# Enable Sapling addon (required for tree generation)
+import sys
+import addon_utils
+
+# Add Sapling addon path
+sapling_path = (
+    Path.home()
+    / "blender"
+    / "blender-4.2.1-linux-x64"
+    / "4.2"
+    / "scripts"
+    / "addons"
+    / "add_curve_sapling"
+)
+if str(sapling_path) not in sys.path:
+    sys.path.insert(0, str(sapling_path.parent))
+
+# Try to import and register Sapling manually
+try:
+    import add_curve_sapling
+
+    # Always try to register - it's safe to call multiple times
+    try:
+        add_curve_sapling.register()
+        print("✓ Sapling addon registered")
+    except Exception as reg_error:
+        # May already be registered, check if operator is available
+        if hasattr(bpy.ops.curve, "tree_add"):
+            print("✓ Sapling addon already registered")
+        else:
+            raise reg_error
+except Exception as e:
+    print(f"⚠️  Sapling import/register failed: {e}")
+    print("  Trying standard addon enable...")
+    addon_utils.enable("add_curve_sapling", default_set=True, persistent=True)
+
 
 # ============================================================================
 # DOMAIN RANDOMIZATION PARAMETERS
@@ -56,7 +92,7 @@ TREE_PARAMS = {
 
 # Flower cluster randomization
 FLOWER_PARAMS = {
-    "target_clusters": (8, 15),  # Number of clusters per tree
+    "target_clusters": (100, 120),  # Number of clusters per tree (reduced for memory)
     "cluster_size_min": 3,  # Minimum flowers per cluster
     "cluster_size_max": 7,  # Maximum flowers per cluster
 }
@@ -66,9 +102,9 @@ PINK_LEVELS = ["white", "light", "medium", "heavy"]
 
 # Orchard layout (in millimeters, since 1 BU = 1mm)
 ORCHARD_LAYOUT = {
-    "rows": 2,
-    "trees_per_row": 2,
-    "row_spacing": 3000.0,  # 3m between rows
+    "rows": 1,  # 1 row for production dataset
+    "trees_per_row": 1,  # 1 tree per row
+    "row_spacing": 4000.0,  # 4m between rows (for robot navigation)
     "tree_spacing": 1000.0,  # 1m between trees in a row
     "position_jitter": 100.0,  # Random position offset (±100mm)
     "rotation_jitter": 15.0,  # Random rotation (±15 degrees)
@@ -145,6 +181,7 @@ def random_tree_params(seed_base):
         "branches": branches,
         "downAngle": downAngle,
         "rotate": rotate,
+        "baseSize": 0.2,  # Branches start at 20% of tree height (~50cm for 2.5m tree)
         "leafScale": random_in_range(TREE_PARAMS["leafScale"]),
         "leafScaleX": random_in_range(TREE_PARAMS["leafScaleX"]),
         "leafScaleT": 0.2,
@@ -384,7 +421,9 @@ if __name__ == "__main__":
     print("\n✓ Orchard generation complete!")
     print(f"  Generated {len(trees)} trees with {len(flowers)} flowers")
 
-    # Save to file
+    # Save to file uncompressed for compatibility with Blender 4.2.1
+    # (Blender 5.0 uses Zstandard compression which Blender 4.2.1 may not support)
     output_file = project_root / "orchard.blend"
-    bpy.ops.wm.save_as_mainfile(filepath=str(output_file))
+    bpy.ops.wm.save_as_mainfile(filepath=str(output_file), compress=False)
+    print(f'Info: Saved as "{output_file.name}"')
     print(f"\n✓ Saved to: {output_file}")

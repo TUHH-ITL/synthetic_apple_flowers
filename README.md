@@ -1,103 +1,219 @@
 # Blooming Apple Tree Generation
 
-Botanically accurate apple tree and flower generation for machine learning training data. Designed for the OSKAR robotic apple flower detection and thinning project.
+Apple tree orchard generation and photorealistic dataset rendering for machine learning training data.
 
 ## Overview
 
-This system generates synthetic training data of apple trees with realistic flower placement for computer vision tasks. Features include:
+This system generates synthetic training data of apple orchards with realistic flower placement and photorealistic rendering for computer vision tasks. Features include:
 
-- **Botanically Accurate Flowers**: Real-world measurements (18-25mm petals, 4-7mm stamens, 30-45mm diameter)
+- **Randomized Procedural Flowers**: Real-world measurements (18-25mm petals, 4-7mm stamens, 30-45mm diameter)
 - **Three Growth Stages**: Pink bud, early bloom, and full bloom
 - **Realistic Clustering**: 4-6 flowers per cluster with king bloom hierarchy
-- **Automatic Placement**: Intelligent branch analysis for natural distribution
-- **Batch Generation**: Efficient creation of large training datasets
+- **Realistic Orchard Layout**: 4m row spacing matching real agricultural setups
+- **Photorealistic Rendering**: HDRI lighting with Cycles renderer
+- **Instance Segmentation**: COCO format annotations with occlusion awareness
+- **Tiled Rendering**: Memory-efficient 640x640 tiles from 5328x4608 virtual resolution
+- **Basler Camera**: Accurate camera specifications (13.30mm x 11.53mm sensor)
 
 ## Requirements
 
-- **Blender 3.0+** (with Sapling Tree Gen addon enabled)
-- **Python 3.10+** (bundled with Blender)
-- **~5GB disk space** for 100 trees with flowers
+- **Blender 5.0+** (with Sapling Tree Gen addon enabled)
+- **Python 3.10+**
+- **BlenderProc** for dataset generation
+- **GPU recommended** for Cycles rendering
+- **~10GB disk space** for orchards and datasets
 
 ## Setup
 
-### 1. Clone or Download Project
+### 1. Clone Repository
 
 ```bash
 git clone <repository-url>
-cd blooming-apple-tree-generation
+cd blooming_apple_tree_generation
 ```
 
-### 2. Open in Blender
+### 2. Install Dependencies
+
+```bash
+# Create virtual environment
+python3 -m venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+
+# Install BlenderProc
+pip install blenderproc
+
+# Install image processing libraries
+pip install Pillow numpy opencv-python
+```
+
+### 3. Enable Blender Sapling Addon
 
 1. Launch Blender
-2. Open `tree_generation.blend`
-3. Save file to ensure project paths are set correctly
+2. Edit → Preferences → Add-ons
+3. Search for "Sapling Tree Gen"
+4. Enable the checkbox
+5. Close preferences
 
-### 3. Enable Sapling Addon
+### 4. Setup HDRIs
 
-1. Edit → Preferences → Add-ons
-2. Search for "Sapling Tree Gen"
-3. Enable the checkbox
-4. Close preferences
+Place HDRI environment maps (.exr files) in `assets/HDRIs/`:
+- `sunny_rose_garden_4k.exr`
+- `alps_field_4k.exr`
+- `autumn_hill_view_4k.exr`
 
-### 4. Verify Package Structure
-
-Ensure your directory matches the structure above, with `src/` containing all Python modules.
+Free HDRIs available from: [Poly Haven](https://polyhaven.com/hdris)
 
 ## Quick Start
 
-### Test with Single Tree (Recommended First Step)
+### Workflow Overview
 
-1. Open `tree_generation.blend` in Blender
-2. Switch to **Scripting** workspace
-3. Open `scripts/test_single_tree.py` in Text Editor
-4. Click **Run Script** (or press `Alt+P`)
-5. Verify tree with ~60 flowers appears in 3D viewport
-
-**Expected output:**
 ```
-SINGLE TREE TEST
-================
-1. Generating flower library (30 variants)...
-2. Generating tree...
-3. Placing flowers...
-
-TEST COMPLETE!
-Flowers placed: 62
-Check 3D viewport to verify placement
+1. Generate Orchard → 2. Render Dataset → 3. Train Model
+   (orchard.blend)      (COCO + tiles)      (Detectron2/YOLO)
 ```
 
-### Generate Full Dataset
+### Step 1: Generate Orchard (One-time Setup)
 
-1. Open `scripts/generate_dataset.py`
-2. Review/adjust `CONFIG` settings (see Configuration section)
-3. Run script (`Alt+P`)
-4. Wait for completion (~50-70 minutes for 100 trees)
-5. Check `output/` folder for results
+Generate a realistic orchard with trees and flowers:
+
+```bash
+blender --background --python scripts/generate_orchard.py
+```
+
+**Output:** `orchard.blend` (reusable orchard scene with positioned flowers)
+
+**What it does:**
+- Creates 3x3 grid of apple trees (4m row spacing)
+- Generates 30 flower variants (pink bud, early bloom, full bloom)
+- Places ~60-80 flowers per tree in realistic clusters
+- Saves complete scene to `orchard.blend`
+
+**Time:** ~5-10 minutes
+
+### Step 2A: Generate Tiled Dataset with BlenderProc (Recommended)
+
+Generate COCO-format dataset with tiled rendering:
+
+```bash
+# Activate virtual environment
+source .venv/bin/activate
+
+# Run BlenderProc dataset generation
+blenderproc run scripts/generate_dataset.py
+```
+
+**Output:** `dataset_blenderproc/`
+- `images/` - RGB tiles (640x640)
+- `depth/` - Depth maps (.npy + visualization .png)
+- `coco_annotations.json` - Instance segmentation annotations
+- `tile_metadata.json` - Tile positions in virtual image
+
+**Configuration:**
+- Virtual resolution: 5328x4608 (Basler camera)
+- Tile size: 640x640
+- Only annotates flowers in closest row
+- Occlusion-aware rendering
+
+**Time:** ~30-60 minutes for 10 camera poses
+
+### Step 2B: Generate Full-Resolution Image + Tiles (Alternative)
+
+For research/visualization, generate one full image and split into tiles:
+
+```bash
+# 1. Render full-resolution image
+cd blooming_apple_tree_generation
+blender --background --python scripts/generate_full_image.py
+
+# 2. Split into tiles
+python scripts/split_image_to_tiles.py full_tree_image.png tiles_output/
+```
+
+**Output:**
+- `full_tree_image.png` - 5328x4608 full resolution
+- `tiles_output/` - 640x640 tiles with metadata
+
+**Use case:** When you need both full image and tiles from same viewpoint
+
+### Step 3: Test with Single Tree (Development)
+
+For testing flower placement:
+
+```bash
+blender --background --python scripts/test_single_tree.py
+```
 
 ## Configuration
 
-Edit `CONFIG` dict in `scripts/generate_dataset.py`:
+### Orchard Generation (`scripts/generate_orchard.py`)
 
 ```python
 CONFIG = {
-    # Dataset size
-    'num_trees': 100,              # Total trees to generate
-    'flowers_per_tree': 60,        # Approximate flowers per tree
-    
+    # Orchard layout
+    "num_rows": 3,                    # Number of rows
+    "trees_per_row": 3,               # Trees per row
+    "row_spacing_mm": 4000.0,         # 4m between rows
+    "tree_spacing_mm": 1500.0,        # 1.5m between trees in row
+
     # Tree parameters
-    'tree_height': 2.0,            # Maximum height in meters
-    'tree_seed_start': 42,         # Random seed for reproducibility
-    
+    "tree_height_mm": 2500.0,         # 2.5m max height
+    "tree_seeds": [42, 43, 44],       # Random seeds for variety
+
     # Flower parameters
-    'num_flower_variants': 50,     # Unique flower models in library
-    'target_clusters': 12,         # Flower clusters per tree (~5 flowers each)
-    
-    # Output options
-    'output_dir': project_root / 'output',
-    'export_blend': True,          # Save .blend files
-    'export_annotations': True,    # Save JSON annotations
-    'export_preview_images': False, # Generate preview renders (slow)
+    "num_flower_variants": 30,        # Unique flower models
+    "target_clusters_per_tree": 12,   # Clusters per tree (~5 flowers each)
+    "flowers_per_tree": 60,           # Approximate total flowers
+
+    # Output
+    "output_file": "orchard.blend",
+}
+```
+
+### Dataset Generation (`scripts/generate_dataset.py`)
+
+```python
+CONFIG = {
+    # Input
+    "orchard_file": "orchard.blend",
+
+    # Dataset settings
+    "num_images": 10,                 # Camera poses to generate
+
+    # Camera (Basler specifications)
+    "full_resolution": (5328, 4608),  # Virtual full resolution
+    "focal_length": 6.0,              # mm (wide-angle ~100° FOV)
+    "sensor_width": 13.30,            # mm
+    "sensor_height": 11.53,           # mm
+    "camera_distance_range": (1200.0, 2000.0),  # mm to tree
+    "camera_height_range": (1000.0, 2000.0),    # mm above ground
+
+    # Tiling
+    "tile_size": 640,                 # Tile dimensions (square)
+    "tile_overlap": 0,                # Overlap in pixels
+    "min_flowers_per_tile": 1,        # Min flowers to render tile
+
+    # Rendering
+    "render_engine": "CYCLES",
+    "samples": 128,                   # Higher = better quality, slower
+    "use_denoising": True,
+
+    # Output
+    "output_dir": "dataset_blenderproc",
+}
+```
+
+### Full Image Generation (`scripts/generate_full_image.py`)
+
+```python
+CONFIG = {
+    "orchard_file": "orchard.blend",
+    "resolution": (5328, 4608),
+    "camera_distance_range": (2700.0, 3000.0),  # mm
+    "camera_height_range": (1000.0, 2000.0),    # mm
+    "hdri_file": "sunny_rose_garden_4k.exr",
+    "render_engine": "CYCLES",
+    "samples": 128,
+    "output_file": "full_tree_image.png",
 }
 ```
 
@@ -105,45 +221,151 @@ CONFIG = {
 
 | Parameter | Description | Recommended |
 |-----------|-------------|-------------|
-| `num_trees` | Total trees to generate | 100-500 for training |
-| `tree_height` | Max tree height (meters) | 2.0 (matches OSKAR specs) |
-| `num_flower_variants` | Unique flower models | 30-50 for variety |
-| `target_clusters` | Clusters per tree | 10-15 (→ 50-75 flowers) |
+| `num_images` | Camera poses in dataset | 10-100 |
+| `tile_size` | Tile dimensions (square) | 640 (matches YOLO input) |
+| `samples` | Cycles render samples | 128 (quality) or 64 (speed) |
+| `camera_distance_range` | Distance to tree (mm) | 1200-3000 (robot range) |
+| `num_flower_variants` | Unique flower models | 30 (variety vs speed) |
 
 ## Output Format
 
-### Generated Files
+### Orchard Generation Output
 
-Each tree generates:
-- **`tree_XXX.blend`**: Complete tree with flowers
-- **`tree_XXX.json`**: Annotations with flower positions
+`orchard.blend`:
+- 3x3 grid of apple trees with realistic spacing
+- 30 flower variants in library (pink bud, early bloom, full bloom)
+- ~60-80 positioned flowers per tree
+- Reusable for multiple dataset generations
 
-### Annotation Format
+### BlenderProc Dataset Output
+
+```
+dataset_blenderproc/
+├── images/
+│   ├── 000000.png          # RGB tile (640x640)
+│   ├── 000001.png
+│   └── ...
+├── depth/
+│   ├── 000000.npy          # Raw depth values (mm)
+│   ├── 000000_vis.png      # Depth visualization
+│   └── ...
+├── coco_annotations.json   # COCO format annotations
+├── tile_metadata.json      # Tile positions in virtual image
+├── debug_segmap_colored.png
+└── debug_segmap_by_category.png
+```
+
+### COCO Annotation Format
 
 ```json
 {
-  "tree_name": "AppleTree_042",
-  "num_flowers": 62,
-  "flowers": [
+  "info": {
+    "description": "OSKAR Apple Blossom Instance Segmentation Dataset",
+    "date_created": "2025-01-12T...",
+    "version": "1.0"
+  },
+  "images": [
     {
       "id": 0,
-      "name": "Flower_C03_K",
-      "position": [0.123, -0.456, 1.234],
-      "bbox_3d": {
-        "min": [0.10, -0.47, 1.21],
-        "max": [0.15, -0.44, 1.26],
-        "center": [0.125, -0.455, 1.235],
-        "size": [0.05, 0.03, 0.05]
+      "file_name": "000000.png",
+      "width": 640,
+      "height": 640,
+      "camera_info": {...},
+      "hdri": "sunny_rose_garden_4k.exr"
+    }
+  ],
+  "annotations": [
+    {
+      "id": 0,
+      "image_id": 0,
+      "category_id": 1,
+      "bbox": [x, y, width, height],
+      "area": 1234,
+      "segmentation": {
+        "size": [640, 640],
+        "counts": "RLE_encoded_mask..."
       },
-      "rotation": [0.1, 0.2, 1.57],
-      "scale": [1.2, 1.2, 1.2],
-      "is_king_bloom": true,
-      "cluster_id": 3
-    },
-    // ... more flowers
+      "iscrowd": 0
+    }
+  ],
+  "categories": [
+    {
+      "id": 1,
+      "name": "appleflower",
+      "supercategory": "flower"
+    }
   ]
 }
 ```
+
+### Tile Metadata Format
+
+```json
+{
+  "full_resolution": [5328, 4608],
+  "tile_size": 640,
+  "tile_overlap": 0,
+  "tiles": [
+    {
+      "pose_idx": 0,
+      "tile_idx": 0,
+      "tile_x": 0,
+      "tile_y": 0,
+      "x_start": 0,
+      "y_start": 0,
+      "x_end": 640,
+      "y_end": 640,
+      "num_flowers": 5
+    }
+  ]
+}
+```
+
+### Full Image + Tiles Output
+
+```
+tiles_output/
+├── tile_00_00.png          # Top-left tile
+├── tile_00_01.png          # Top-middle tile
+├── ...
+├── tile_metadata.json      # Tile positions
+└── reconstructed_full.png  # Verification image
+```
+
+## Camera Specifications
+
+### Basler Camera Configuration
+
+The system simulates a Basler industrial camera with the following specifications:
+
+| Parameter | Value | Notes |
+|-----------|-------|-------|
+| **Resolution** | 5328 x 4608 | Full sensor resolution |
+| **Sensor Width** | 13.30 mm | Physical sensor dimensions |
+| **Sensor Height** | 11.53 mm | Maintains aspect ratio |
+| **Pixel Size** | 2.74 μm | High resolution sensor |
+| **Focal Length** | 6.0 mm | Wide-angle lens (~100° FOV) |
+| **Distance to Tree** | 1.2-3.0 m | Typical robot working distance |
+| **Camera Height** | 1.0-2.0 m | Mounted on robot arm |
+
+### Camera Positioning
+
+The camera is positioned to simulate realistic robot viewpoints:
+
+- **Movement**: Along row gaps (perpendicular to tree rows)
+- **Orientation**: Points directly at trees (perpendicular to rows)
+- **Ground Parallel**: No excessive up/down tilt
+- **Variation**: ±3° yaw variation for realism
+- **Lateral Offset**: ±50cm along row for multiple viewpoints
+
+### Field of View
+
+With 6mm focal length on 13.30mm x 11.53mm sensor:
+- **Horizontal FOV**: ~102°
+- **Vertical FOV**: ~93°
+- **Coverage at 2m distance**: ~3.8m x 3.3m
+
+This wide FOV captures multiple trees and surrounding context, ideal for agricultural robotics.
 
 ## Flower Biology Details
 
@@ -179,86 +401,239 @@ All dimensions based on real *Malus domestica* measurements:
 
 | Task | Time | Notes |
 |------|------|-------|
-| Flower library (50 variants) | 2-5 min | Once per session |
-| Single tree generation | 20-40 sec | Structure + flowers + export |
-| 100 trees | 35-70 min | Can run overnight |
+| Orchard generation (9 trees) | 5-10 min | One-time setup, reusable |
+| BlenderProc dataset (10 poses) | 30-60 min | GPU accelerated |
+| Full-resolution image | 5-10 min | Single render |
+| Tile splitting | <1 min | Fast, CPU only |
 
-### Memory Usage
 
-| Component | Size | Details |
-|-----------|------|---------|
-| Flower library (50 variants) | ~20-30 MB | Generated once, reused |
-| Single tree with 60 flowers | ~2-3 MB | Instances share meshes |
-| 100 trees dataset | ~250 MB | Very memory efficient |
+### Dataset Sizes
+
+| Dataset | Size | Images | Details |
+|---------|------|--------|---------|
+| Orchard only | ~50 MB | - | Base scene, reusable |
+| 10 camera poses (tiles) | ~500 MB | ~80-100 | Tiles + depth + annotations |
+| 100 camera poses (tiles) | ~5 GB | ~800-1000 | Full training set |
+| Full-res image (single) | ~50 MB | 1 | 5328x4608 PNG |
+
+### Rendering Speed Optimization
+
+**For faster rendering:**
+```python
+"samples": 64,              # Reduce from 128
+"render_engine": "EEVEE",   # Much faster, less realistic
+"tile_size": 512,           # Smaller tiles = faster
+```
+
+**For better quality:**
+```python
+"samples": 256,             # Increase from 128
+"use_denoising": True,      # Enable AI denoising
+"tile_size": 1024,          # Larger tiles = more detail
+```
 
 ## Troubleshooting
 
-### Error: "No module named 'src'"
+### Error: "Orchard file not found"
 
-**Problem:** Python can't find the package
-**Solution:** Ensure `tree_generation.blend` is saved in project root, same level as `src/` folder
-
-### Error: "Please save the .blend file first!"
-
-**Problem:** Blender file path not set
-**Solution:** File → Save, ensure saved in `blooming-apple-tree-generation/` root
-
-### No flowers appear on tree
-
-**Problem:** Branch analysis found no suitable positions
-**Solution:** 
-- Check tree has branches (not just trunk)
-- Verify tree is converted to mesh (`bpy.ops.object.convert(target='MESH')`)
-- Adjust `min_branch_level` in branch analysis (default: 0.3)
-
-### Script runs but nothing happens
-
-**Problem:** Might be running in wrong context
-**Solution:** 
-- Check Python console for errors (Window → Toggle System Console)
-- Verify all required modules imported without errors
-
-### "King bloom" errors in console
-
-**Problem:** Flower variant library empty
-**Solution:** Check flower library generated successfully before tree generation
-
-## Integration with OSKAR Pipeline
-
-### For Detectron2 Training
-
-Annotations are compatible with common formats. Convert to COCO format:
-
-```python
-# Example conversion (add to your pipeline)
-import json
-
-def convert_to_coco(annotation_path):
-    with open(annotation_path) as f:
-        data = json.load(f)
-    
-    coco_format = {
-        "images": [...],
-        "annotations": [...],
-        "categories": [
-            {"id": 1, "name": "apple_flower"},
-            {"id": 2, "name": "king_bloom"}
-        ]
-    }
-    # Convert flower positions to COCO bbox format
-    # ...
+**Problem:** Dataset generation script can't find `orchard.blend`
+**Solution:**
+```bash
+# Generate orchard first
+blender --background --python scripts/generate_orchard.py
 ```
 
-### Camera Placement
+### Error: "OSError: Python file could not be opened"
 
-For realistic robot viewpoint:
+**Problem:** Running Blender from wrong directory
+**Solution:**
+```bash
+# Use full path
+blender --background --python blooming_apple_tree_generation/scripts/generate_orchard.py
+
+# Or change directory first
+cd blooming_apple_tree_generation
+blender --background --python scripts/generate_orchard.py
+```
+
+### Error: "No module named 'blenderproc'"
+
+**Problem:** BlenderProc not installed
+**Solution:**
+```bash
+source .venv/bin/activate
+pip install blenderproc
+```
+
+### Error: "HDRI not found"
+
+**Problem:** HDRI files missing from assets directory
+**Solution:**
+1. Create directory: `mkdir -p assets/HDRIs`
+2. Download HDRIs from [Poly Haven](https://polyhaven.com/hdris)
+3. Place .exr files in `assets/HDRIs/`
+
+### No tiles rendered / No flowers visible
+
+**Problem:** Flowers not in camera view or behind camera
+**Solution:**
+- Check `camera_distance_range` in config (try 1500-2500mm)
+- Verify orchard was generated successfully
+- Check console for "DEBUG: No flowers projected to screen"
+
+### Rendering very slow
+
+**Problem:** High sample count or CPU rendering
+**Solution:**
+```python
+# In config
+"samples": 64,              # Reduce from 128
+"render_engine": "EEVEE",   # Faster alternative to CYCLES
+```
+
+Also ensure GPU rendering enabled:
+- Edit → Preferences → System → Cycles Render Devices
+- Select your GPU (CUDA/OptiX/Metal)
+
+### Out of GPU memory
+
+**Problem:** Scene too large for GPU VRAM
+**Solution:**
+```python
+# Reduce memory usage
+"tile_size": 512,           # Smaller tiles
+"samples": 64,              # Fewer samples
+```
+
+Or use CPU rendering (slower but unlimited memory):
+```python
+"render_engine": "CYCLES",
+# Then in Blender preferences, use CPU device
+```
+
+### Tiles don't match full image
+
+**Problem:** Different camera positions or configurations
+**Solution:** Use `generate_full_image.py` + `split_image_to_tiles.py` workflow for guaranteed consistency
+
+### Import errors in Python
+
+**Problem:** Package paths not set correctly
+**Solution:**
+```python
+# Add to top of script if needed
+import sys
+from pathlib import Path
+project_root = Path(__file__).parent.parent
+sys.path.insert(0, str(project_root))
+```
+
+## Integration
+
+### Direct COCO Format Support
+
+The BlenderProc dataset output is directly compatible with:
+
+- **Detectron2**: Instance segmentation training
+- **YOLO**: Object detection (convert bbox format)
+- **MMDetection**: Multi-format support
+- **PyTorch**: Native COCO dataset loaders
+
+### Domain Adaptation
+
+To improve real-world performance:
+
+1. **Mix synthetic + real data**: 80% synthetic, 20% real
+2. **Domain randomization**: Vary HDRI backgrounds
+3. **Augmentation**: Additional transforms in training
+4. **Fine-tuning**: Pre-train on synthetic, fine-tune on real
+
+### Depth Map Usage
+
+Use depth maps for:
+
+- **3D reconstruction**: Estimate flower positions in 3D space
+- **Distance-aware detection**: Filter by working distance
+- **Occlusion reasoning**: Handle overlapping flowers
 
 ```python
-# Add to generation script
-camera_distance = 3.0  # meters
-camera_height = 1.0    # meter (robot camera height)
-num_views = 8          # Multiple angles per tree
+import numpy as np
+
+# Load depth map
+depth = np.load("dataset_blenderproc/depth/000000.npy")
+
+# Convert to meters
+depth_meters = depth / 1000.0  # mm to m
+
+# Filter by distance
+mask = (depth_meters > 1.0) & (depth_meters < 3.0)
 ```
+
+## Scripts Reference
+
+### Core Scripts
+
+#### `scripts/generate_orchard.py`
+Generates reusable orchard scene with trees and flowers.
+
+**Usage:**
+```bash
+blender --background --python scripts/generate_orchard.py
+```
+
+**Output:** `orchard.blend`
+
+**Config:** Orchard layout, tree parameters, flower distribution
+
+#### `scripts/generate_dataset.py`
+BlenderProc-based dataset generation with tiled rendering and COCO annotations.
+
+**Usage:**
+```bash
+blenderproc run scripts/generate_dataset.py
+```
+
+**Output:** `dataset_blenderproc/` with tiles, depth, and annotations
+
+**Config:** Camera poses, tile settings, rendering parameters
+
+#### `scripts/generate_full_image.py`
+Renders single full-resolution image of one tree.
+
+**Usage:**
+```bash
+blender --background --python scripts/generate_full_image.py
+```
+
+**Output:** `full_tree_image.png` (5328x4608)
+
+**Config:** Camera position, HDRI, render quality
+
+**Output:** Tiles + metadata in output directory
+
+**Config:** Tile size, overlap
+
+### Testing Scripts
+
+#### `scripts/test_single_tree.py`
+Tests flower placement on a single tree.
+
+**Usage:**
+```bash
+blender --background --python scripts/test_single_tree.py
+```
+
+**Output:** Console output with flower count
+
+#### `scripts/test_flower_positions.py`
+Tests flower positioning system.
+
+**Usage:**
+```bash
+blender --background --python scripts/test_flower_positions.py
+```
+
+**Output:** Visual verification in Blender viewport
 
 ## Development
 
@@ -275,35 +650,103 @@ from src.flower_generator import AppleFlowerSpec
 
 ### Adding Features
 
-1. **New flower stage**: Edit `flower_generator.py` → `generate_flower_params()`
-2. **Different tree shapes**: Adjust Sapling parameters in `generate_tree()`
-3. **Custom placement**: Modify `sample_positions_along_branches()` distribution
+#### New Flower Stages
+Edit `src/flower_generator.py`:
+```python
+def generate_flower_params():
+    stages = {
+        "pink_bud": {...},
+        "early_bloom": {...},
+        "full_bloom": {...},
+        "wilted": {...},  # Add new stage
+    }
+```
 
-## Citation
-
-If you use this system in your research, please cite:
-
-```bibtex
-@software{blooming_apple_trees,
-  title = {Blooming Apple Tree Generation},
-  author = {OSKAR Project},
-  year = {2025},
-  note = {Synthetic training data generation for robotic apple flower detection}
+#### Custom Tree Shapes
+Modify Sapling parameters in `generate_orchard.py`:
+```python
+tree_params = {
+    "0": 0,           # Tree shape preset
+    "1": 1.0,         # Branch distribution
+    "2": [4, 0, 3],   # Branch levels
+    # ... see Sapling addon docs
 }
 ```
 
-## License
+#### Different Orchard Layouts
+Adjust grid parameters in `generate_orchard.py`:
+```python
+CONFIG = {
+    "num_rows": 5,              # More rows
+    "trees_per_row": 4,         # More trees per row
+    "row_spacing_mm": 3500.0,   # Tighter spacing
+}
+```
 
-[Add your license here]
+#### Custom Camera Trajectories
+Modify `get_camera_pose_realistic()` in `generate_dataset.py`:
+```python
+def get_camera_pose_realistic(tree_position, image_idx):
+    # Custom movement pattern
+    angle = (image_idx / total_poses) * 2 * math.pi
+    distance = 2000.0 + 500.0 * math.sin(angle)
+    # ... custom positioning logic
+```
 
-## Contact
+## Pipeline Architecture
 
-For questions or issues:
-- Open an issue on GitHub
-- Contact: [your-email@domain.com]
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    ORCHARD GENERATION                           │
+│  (scripts/generate_orchard.py)                                  │
+│                                                                 │
+│  1. Generate flower library (30 variants)                      │
+│  2. Create 3x3 tree grid (Sapling addon)                      │
+│  3. Place flowers on branches (biological clustering)          │
+│  4. Save → orchard.blend                                       │
+└────────────────────────┬────────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                  DATASET GENERATION                             │
+│                                                                 │
+│  ┌──────────────────────┐      ┌──────────────────────┐       │
+│  │  BlenderProc Tiled   │      │  Full-Res + Split   │       │
+│  │  (generate_dataset)  │      │  (generate_full +   │       │
+│  │                      │      │   split_tiles)      │       │
+│  │  • 640x640 tiles     │      │  • 5328x4608 full   │       │
+│  │  • COCO annotations  │      │  • Split to tiles   │       │
+│  │  • Occlusion aware   │      │  • Consistent view  │       │
+│  │  • Depth maps        │      │  • Research use     │       │
+│  └──────────┬───────────┘      └──────────┬──────────┘       │
+│             │                              │                   │
+│             ▼                              ▼                   │
+│    dataset_blenderproc/           tiles_output/               │
+└─────────────────────────────────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                    ML TRAINING                                  │
+│                                                                 │
+│  • Detectron2 (Instance Segmentation)                          │
+│  • YOLO (Object Detection)                                     │
+│  • Custom models                                               │
+└─────────────────────────────────────────────────────────────────┘
+```
 
-## Acknowledgments
+## Related Projects
 
-- Flower morphology based on *Malus domestica* botanical studies
-- Tree generation powered by Blender's Sapling Tree Gen addon
-- Developed for the OSKAR robotic apple orchard project
+- **BlenderProc**: [https://github.com/DLR-RM/BlenderProc](https://github.com/DLR-RM/BlenderProc)
+- **Poly Haven HDRIs**: [https://polyhaven.com/hdris](https://polyhaven.com/hdris)
+
+## Project Status
+
+- ✅ Orchard generation with realistic tree placement
+- ✅ Randomized procedural flower models (3 growth stages)
+- ✅ BlenderProc integration for tiled rendering
+- ✅ COCO format instance segmentation annotations
+- ✅ Depth map generation
+- ✅ Full-resolution image rendering and tiling
+- 🚧 More realistic flower meshes
+- 🚧 Seasonal variation (leaf density, fruit)
+- 📋 Weather conditions (rain, fog, different lighting)
