@@ -49,7 +49,7 @@ CONFIG = {
     # Output
     "output_dir": "dataset_blenderproc",
     # Dataset settings
-    "num_images": 10,  # Number of camera poses to generate
+    "num_images": 1,  # Number of camera poses to generate
     # Camera settings (Basler camera - defines the full virtual image)
     "full_resolution": (5328, 4608),  # Full virtual resolution
     "focal_length": 6.0,  # mm (wide-angle ~100° FOV)
@@ -70,7 +70,7 @@ CONFIG = {
     ],
     # Rendering
     "render_engine": "CYCLES",
-    "samples": 128,
+    "samples": 64,  # 128,
     "use_denoising": True,
 }
 
@@ -568,40 +568,91 @@ def get_all_flowers():
     return flowers
 
 
-def setup_instance_segmentation_for_flowers(flowers_to_annotate):
+def join_all_flower_petals():
     """
-    Set up instance segmentation for specific flowers only
+    Join all petal meshes of each flower into single meshes (ONE TIME operation)
 
-    This should be called per camera pose to only annotate flowers
-    in the closest row.
+    This must be called ONCE before rendering any frames.
+    After this, each flower will be a single mesh object instead of multiple petal meshes.
 
-    Args:
-        flowers_to_annotate: List of flower objects to include in annotations
+    Returns:
+        Dict mapping flower empty name to joined mesh object
     """
     import bpy
 
-    # First, clear all inst_id attributes from all flowers
-    for obj in bpy.data.objects:
-        if obj.name.startswith("Flower_") and obj.type == "EMPTY":
-            for child in obj.children:
-                if child.type == "MESH":
-                    # Clear previous inst_id but keep category_id
-                    if "inst_id" in child:
-                        del child["inst_id"]
-                    child["category_id"] = 1  # All flowers are category 1
+    flower_map = {}  # Maps flower_empty.name -> joined_mesh_object
 
-    # Now set inst_id only on flowers we want to annotate
-    instance_id = 1
-    for flower in flowers_to_annotate:
-        # Set the same instance ID on all children of this flower
-        # This groups petals together as one flower instance
-        for child in flower.children:
-            if child.type == "MESH":
-                child["inst_id"] = instance_id  # Instance: this specific flower
+    # Get all flower empties
+    flower_empties = [
+        obj for obj in bpy.data.objects
+        if obj.name.startswith("Flower_") and obj.type == "EMPTY"
+    ]
 
-        instance_id += 1  # Next flower gets a different instance ID
+    print(f"\n  Joining petals for {len(flower_empties)} flowers...")
 
-    return len(flowers_to_annotate)
+    for flower_empty in flower_empties:
+        # Get all mesh children (petals)
+        petal_meshes = [child for child in flower_empty.children if child.type == "MESH"]
+
+        if not petal_meshes:
+            continue
+
+        # Wrap first petal in BlenderProc MeshObject
+        first_petal_bpy = petal_meshes[0]
+        first_petal = bproc.filter.one_by_attr(
+            bproc.object.get_all_mesh_objects(),
+            "name",
+            first_petal_bpy.name
+        )
+
+        if first_petal is None:
+            continue
+
+        # Set initial category_id to 0 (background) - will be changed per pose
+        first_petal.set_cp("category_id", 0)
+        first_petal.set_cp("flower_name", flower_empty.name)
+
+        # Join all other petals into the first petal
+        if len(petal_meshes) > 1:
+            other_petals = []
+            for petal_bpy in petal_meshes[1:]:
+                petal = bproc.filter.one_by_attr(
+                    bproc.object.get_all_mesh_objects(),
+                    "name",
+                    petal_bpy.name
+                )
+                if petal is not None:
+                    other_petals.append(petal)
+
+            if other_petals:
+                first_petal.join_with_other_objects(other_petals)
+
+        flower_map[flower_empty.name] = first_petal
+
+    print(f"  ✓ Joined petals for {len(flower_map)} flowers")
+    return flower_map
+
+
+def set_flowers_to_annotate(flower_empties_to_annotate, flower_map):
+    """
+    Set which flowers should be annotated (category_id=1) vs background (category_id=0)
+
+    Args:
+        flower_empties_to_annotate: List of flower EMPTY objects to annotate
+        flower_map: Dict from join_all_flower_petals() mapping empty name -> mesh object
+    """
+    # First, reset all flowers to background
+    for flower_mesh in flower_map.values():
+        flower_mesh.set_cp("category_id", 0)
+
+    # Then set category_id=1 on flowers we want to annotate
+    annotated_count = 0
+    for flower_empty in flower_empties_to_annotate:
+        if flower_empty.name in flower_map:
+            flower_map[flower_empty.name].set_cp("category_id", 1)
+            annotated_count += 1
+
+    return annotated_count
 
 
 # ============================================================================
@@ -626,22 +677,26 @@ def generate_dataset():
     trees = get_trees_in_orchard()
     all_flowers = get_all_flowers()
 
+    # Join all flower petals ONCE before rendering
+    # This converts each multi-petal flower into a single mesh
+    flower_map = join_all_flower_petals()
+
     # Setup HDRI list
     hdri_files = CONFIG["hdri_files"]
 
-    # Enable instance segmentation using custom inst_id attribute
-    # This ensures petals of the same flower are grouped together
+    # Enable instance segmentation using BlenderProc's standard "instance" mapping
+    # Each mesh object gets a unique instance ID
+    # Since we joined petal meshes, each flower is now a single mesh = single instance
     bproc.renderer.enable_segmentation_output(
-        map_by=["inst_id", "class"],  # Use inst_id to group flower instances
+        map_by=["category_id", "instance", "name"],
         default_values={
-            "class": 0,
-            "category_id": 0,
-            "inst_id": 0,
-        },  # Default for non-flower objects
+            "category_id": 0,  # Default background category
+            "name": "background",  # Default name
+        },
     )
 
-    # Enable depth output
-    bproc.renderer.enable_depth_output(activate_antialiasing=False)
+    # Enable distance output (like real depth cameras, e.g., Zed)
+    bproc.renderer.enable_distance_output(activate_antialiasing=True)
 
     # Generate and render tiles
     # For each camera pose, determine which tiles contain flowers and render only those
@@ -656,8 +711,9 @@ def generate_dataset():
 
     all_data = {
         "colors": [],
-        "depth": [],
-        "inst_id_segmaps": [],
+        "distance": [],
+        "category_id_segmaps": [],
+        "instance_segmaps": [],
         "instance_attribute_maps": [],
         "tile_metadata": [],  # Store tile info for each image
     }
@@ -697,6 +753,11 @@ def generate_dataset():
 
         camera.matrix_world = Matrix(cam2world)
 
+        # Set which flowers to annotate for this pose (closest row only)
+        # This sets category_id=1 on closest row flowers, category_id=0 on all others
+        num_annotated = set_flowers_to_annotate(closest_row_flowers, flower_map)
+        print(f"    Annotating {num_annotated} flowers from closest row")
+
         # Calculate which tiles contain flowers
         tiles_with_flowers = get_tiles_containing_flowers(
             closest_row_flowers, scene, camera
@@ -719,8 +780,6 @@ def generate_dataset():
             y_end,
             flowers_in_tile,
         ) in enumerate(tiles_with_flowers):
-            # Set up instance segmentation for flowers in this tile
-            num_annotated = setup_instance_segmentation_for_flowers(flowers_in_tile)
 
             # Configure camera to render this tile
             setup_camera_for_tile(tile_x, tile_y, x_start, y_start, x_end, y_end)
@@ -733,8 +792,9 @@ def generate_dataset():
 
             # Store tile data
             all_data["colors"].extend(tile_data["colors"])
-            all_data["depth"].extend(tile_data["depth"])
-            all_data["inst_id_segmaps"].extend(tile_data["inst_id_segmaps"])
+            all_data["distance"].extend(tile_data["distance"])
+            all_data["category_id_segmaps"].extend(tile_data["category_id_segmaps"])
+            all_data["instance_segmaps"].extend(tile_data["instance_segmaps"])
             all_data["instance_attribute_maps"].extend(
                 tile_data["instance_attribute_maps"]
             )
@@ -774,11 +834,11 @@ def generate_dataset():
 
     # Debug: check segmentation data
     print("\n  Debug: Segmentation data:")
-    if "inst_id_segmaps" in data and len(data["inst_id_segmaps"]) > 0:
-        segmap = data["inst_id_segmaps"][0]
+    if "cp_inst_id_segmaps" in data and len(data["cp_inst_id_segmaps"]) > 0:
+        segmap = data["cp_inst_id_segmaps"][0]
         unique_ids = np.unique(segmap)
-        print(f"    Unique instance IDs in segmap: {unique_ids[:20]}")  # First 20
-        print(f"    Total unique instances: {len(unique_ids)}")
+        print(f"    Unique flower instance IDs in segmap: {unique_ids[:20]}")  # First 20
+        print(f"    Total unique flower instances: {len(unique_ids)}")
     if "instance_attribute_maps" in data and len(data["instance_attribute_maps"]) > 0:
         attrs = data["instance_attribute_maps"][0]
         print(f"    Instance attribute map entries: {len(attrs)}")
@@ -815,35 +875,35 @@ def generate_dataset():
         )
     print(f"  Saved tile metadata: {tile_metadata_path}")
 
-    # Save depth images
-    if "depth" in data:
-        depth_dir = output_dir / "depth"
-        depth_dir.mkdir(exist_ok=True)
+    # Save distance images (depth from camera like real depth cameras)
+    if "distance" in data:
+        distance_dir = output_dir / "distance"
+        distance_dir.mkdir(exist_ok=True)
 
-        for i, depth in enumerate(data["depth"]):
+        for i, distance in enumerate(data["distance"]):
             # Save as numpy array for precision
-            depth_path = depth_dir / f"{i:06d}.npy"
-            np.save(str(depth_path), depth)
+            distance_path = distance_dir / f"{i:06d}.npy"
+            np.save(str(distance_path), distance)
 
             # Also save as PNG for visualization (normalized to 0-255)
             from PIL import Image
 
-            depth_normalized = (depth - depth.min()) / (
-                depth.max() - depth.min() + 1e-6
+            distance_normalized = (distance - distance.min()) / (
+                distance.max() - distance.min() + 1e-6
             )
-            depth_normalized = (depth_normalized * 255).astype(np.uint8)
-            depth_vis_path = depth_dir / f"{i:06d}_vis.png"
-            Image.fromarray(depth_normalized).save(str(depth_vis_path))
+            distance_normalized = (distance_normalized * 255).astype(np.uint8)
+            distance_vis_path = distance_dir / f"{i:06d}_vis.png"
+            Image.fromarray(distance_normalized).save(str(distance_vis_path))
 
-        print(f"  Saved {len(data['depth'])} depth images to {depth_dir}/")
-        print("    - *.npy: raw depth values in mm")
-        print("    - *_vis.png: normalized depth for visualization")
+        print(f"  Saved {len(data['distance'])} distance images to {distance_dir}/")
+        print("    - *.npy: raw distance values (actual distance from camera)")
+        print("    - *_vis.png: normalized distance for visualization")
 
     # Save colored segmentation map for debugging
-    if "inst_id_segmaps" in data:
+    if "instance_segmaps" in data:
         from PIL import Image
 
-        segmap = data["inst_id_segmaps"][0]
+        segmap = data["instance_segmaps"][0]
 
         # Create a colored visualization
         # Each unique instance ID gets a unique color
@@ -895,26 +955,30 @@ def generate_dataset():
             f"  Saved category segmentation map: {output_dir}/debug_segmap_by_category.png"
         )
 
-    # Save color images first
-    images_dir = output_dir / "images"
-    images_dir.mkdir(exist_ok=True)
-    for i, color_img in enumerate(data["colors"]):
-        img_path = images_dir / f"{i:06d}.png"
-        Image.fromarray(color_img).save(str(img_path))
-    print(f"  Saved {len(data['colors'])} color images to {images_dir}/")
+    # Write COCO annotations using standard BlenderProc approach
+    # Since we joined petal meshes, each flower is now a single mesh with one instance ID
+    print(f"  DEBUG: Writing COCO annotations for {len(data['instance_segmaps'])} frames")
+    if data["instance_attribute_maps"]:
+        print(f"  DEBUG: Sample attrs: {data['instance_attribute_maps'][0][:3]}")
 
-    # Write COCO annotations
+    # IMPORTANT: Set Blender's frame range to match our accumulated data
+    # The COCO writer uses bpy.context.scene.frame_start/frame_end, not len(colors)
+    import bpy
+    scene = bpy.context.scene
+    scene.frame_start = 0
+    scene.frame_end = len(data["colors"])
+
     bproc.writer.write_coco_annotations(
         output_dir=str(output_dir),
-        instance_segmaps=data[
-            "inst_id_segmaps"
-        ],  # Use inst_id_segmaps for instance segmentation
-        instance_attribute_maps=data["instance_attribute_maps"],
+        instance_segmaps=data["instance_segmaps"],  # Standard instance segmentation maps
+        instance_attribute_maps=data["instance_attribute_maps"],  # Contains category_id
         colors=data["colors"],
         color_file_format="PNG",
-        mask_encoding_format="rle",  # RLE format for instance segmentation
-        append_to_existing_output=True,
+        mask_encoding_format="rle",
+        append_to_existing_output=False,
     )
+
+    print(f"  ✓ Saved {len(data['colors'])} RGB images via COCO writer")
 
     print(f"\n✓ Dataset generated: {output_dir}")
     print(f"  Camera poses: {CONFIG['num_images']}")
@@ -931,7 +995,7 @@ def generate_dataset():
     print("  Outputs:")
     print("    - RGB tile images: images/")
     print(
-        "    - Depth maps: depth/ (*.npy for raw values, *_vis.png for visualization)"
+        "    - Distance maps: distance/ (*.npy for raw values, *_vis.png for visualization)"
     )
     print("    - COCO annotations: coco_annotations.json")
     print("    - Tile metadata: tile_metadata.json (contains tile positions)")

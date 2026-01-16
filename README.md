@@ -57,6 +57,7 @@ pip install Pillow numpy opencv-python
 ### 4. Setup HDRIs
 
 Place HDRI environment maps (.exr files) in `assets/HDRIs/`:
+
 - `sunny_rose_garden_4k.exr`
 - `alps_field_4k.exr`
 - `autumn_hill_view_4k.exr`
@@ -67,7 +68,7 @@ Free HDRIs available from: [Poly Haven](https://polyhaven.com/hdris)
 
 ### Workflow Overview
 
-```
+```text
 1. Generate Orchard → 2. Render Dataset → 3. Train Model
    (orchard.blend)      (COCO + tiles)      (Detectron2/YOLO)
 ```
@@ -77,12 +78,20 @@ Free HDRIs available from: [Poly Haven](https://polyhaven.com/hdris)
 Generate a realistic orchard with trees and flowers:
 
 ```bash
+# IMPORTANT: Use Blender 4.2.1 for compatibility with BlenderProc
+# If you have multiple Blender versions installed:
+/path/to/blender-4.2.1/blender --background --python scripts/generate_orchard.py
+
+# Or if Blender 4.2.1 is your default:
 blender --background --python scripts/generate_orchard.py
 ```
 
 **Output:** `orchard.blend` (reusable orchard scene with positioned flowers)
 
+**Note:** BlenderProc uses Blender 4.2.1 internally. If you generate the orchard with a newer Blender version (5.0+), BlenderProc won't be able to load the file. Always use Blender 4.2.1 for orchard generation.
+
 **What it does:**
+
 - Creates 3x3 grid of apple trees (4m row spacing)
 - Generates 30 flower variants (pink bud, early bloom, full bloom)
 - Places ~60-80 flowers per tree in realistic clusters
@@ -103,12 +112,14 @@ blenderproc run scripts/generate_dataset.py
 ```
 
 **Output:** `dataset_blenderproc/`
+
 - `images/` - RGB tiles (640x640)
-- `depth/` - Depth maps (.npy + visualization .png)
+- `distance/` - Distance maps (.npy + visualization .png)
 - `coco_annotations.json` - Instance segmentation annotations
 - `tile_metadata.json` - Tile positions in virtual image
 
 **Configuration:**
+
 - Virtual resolution: 5328x4608 (Basler camera)
 - Tile size: 640x640
 - Only annotates flowers in closest row
@@ -130,6 +141,7 @@ python scripts/split_image_to_tiles.py full_tree_image.png tiles_output/
 ```
 
 **Output:**
+
 - `full_tree_image.png` - 5328x4608 full resolution
 - `tiles_output/` - 640x640 tiles with metadata
 
@@ -232,6 +244,7 @@ CONFIG = {
 ### Orchard Generation Output
 
 `orchard.blend`:
+
 - 3x3 grid of apple trees with realistic spacing
 - 30 flower variants in library (pink bud, early bloom, full bloom)
 - ~60-80 positioned flowers per tree
@@ -239,15 +252,15 @@ CONFIG = {
 
 ### BlenderProc Dataset Output
 
-```
+```text
 dataset_blenderproc/
 ├── images/
 │   ├── 000000.png          # RGB tile (640x640)
 │   ├── 000001.png
 │   └── ...
-├── depth/
-│   ├── 000000.npy          # Raw depth values (mm)
-│   ├── 000000_vis.png      # Depth visualization
+├── distance/
+│   ├── 000000.npy          # Raw distance values (actual distance from camera)
+│   ├── 000000_vis.png      # Distance visualization
 │   └── ...
 ├── coco_annotations.json   # COCO format annotations
 ├── tile_metadata.json      # Tile positions in virtual image
@@ -323,7 +336,7 @@ dataset_blenderproc/
 
 ### Full Image + Tiles Output
 
-```
+```text
 tiles_output/
 ├── tile_00_00.png          # Top-left tile
 ├── tile_00_01.png          # Top-middle tile
@@ -361,6 +374,7 @@ The camera is positioned to simulate realistic robot viewpoints:
 ### Field of View
 
 With 6mm focal length on 13.30mm x 11.53mm sensor:
+
 - **Horizontal FOV**: ~102°
 - **Vertical FOV**: ~93°
 - **Coverage at 2m distance**: ~3.8m x 3.3m
@@ -419,6 +433,7 @@ All dimensions based on real *Malus domestica* measurements:
 ### Rendering Speed Optimization
 
 **For faster rendering:**
+
 ```python
 "samples": 64,              # Reduce from 128
 "render_engine": "EEVEE",   # Much faster, less realistic
@@ -426,6 +441,7 @@ All dimensions based on real *Malus domestica* measurements:
 ```
 
 **For better quality:**
+
 ```python
 "samples": 256,             # Increase from 128
 "use_denoising": True,      # Enable AI denoising
@@ -438,15 +454,30 @@ All dimensions based on real *Malus domestica* measurements:
 
 **Problem:** Dataset generation script can't find `orchard.blend`
 **Solution:**
+
 ```bash
-# Generate orchard first
-blender --background --python scripts/generate_orchard.py
+# Generate orchard first (use Blender 4.2.1 for compatibility)
+/path/to/blender-4.2.1/blender --background --python scripts/generate_orchard.py
 ```
+
+### Error: "Failed to read blend file" or "not a blend file"
+
+**Problem:** Orchard was created with incompatible Blender version (e.g., 5.0+ when BlenderProc uses 4.2.1)
+**Solution:**
+
+```bash
+# Always use Blender 4.2.1 to generate the orchard
+/path/to/blender-4.2.1/blender --background --python scripts/generate_orchard.py
+```
+
+BlenderProc includes Blender 4.2.1 internally and cannot read .blend files created with newer versions.
 
 ### Error: "OSError: Python file could not be opened"
 
 **Problem:** Running Blender from wrong directory
+
 **Solution:**
+
 ```bash
 # Use full path
 blender --background --python blooming_apple_tree_generation/scripts/generate_orchard.py
@@ -459,7 +490,9 @@ blender --background --python scripts/generate_orchard.py
 ### Error: "No module named 'blenderproc'"
 
 **Problem:** BlenderProc not installed
+
 **Solution:**
+
 ```bash
 source .venv/bin/activate
 pip install blenderproc
@@ -468,7 +501,9 @@ pip install blenderproc
 ### Error: "HDRI not found"
 
 **Problem:** HDRI files missing from assets directory
+
 **Solution:**
+
 1. Create directory: `mkdir -p assets/HDRIs`
 2. Download HDRIs from [Poly Haven](https://polyhaven.com/hdris)
 3. Place .exr files in `assets/HDRIs/`
@@ -476,7 +511,9 @@ pip install blenderproc
 ### No tiles rendered / No flowers visible
 
 **Problem:** Flowers not in camera view or behind camera
+
 **Solution:**
+
 - Check `camera_distance_range` in config (try 1500-2500mm)
 - Verify orchard was generated successfully
 - Check console for "DEBUG: No flowers projected to screen"
@@ -484,7 +521,9 @@ pip install blenderproc
 ### Rendering very slow
 
 **Problem:** High sample count or CPU rendering
+
 **Solution:**
+
 ```python
 # In config
 "samples": 64,              # Reduce from 128
@@ -492,13 +531,16 @@ pip install blenderproc
 ```
 
 Also ensure GPU rendering enabled:
+
 - Edit → Preferences → System → Cycles Render Devices
 - Select your GPU (CUDA/OptiX/Metal)
 
 ### Out of GPU memory
 
 **Problem:** Scene too large for GPU VRAM
+
 **Solution:**
+
 ```python
 # Reduce memory usage
 "tile_size": 512,           # Smaller tiles
@@ -506,6 +548,7 @@ Also ensure GPU rendering enabled:
 ```
 
 Or use CPU rendering (slower but unlimited memory):
+
 ```python
 "render_engine": "CYCLES",
 # Then in Blender preferences, use CPU device
@@ -514,12 +557,15 @@ Or use CPU rendering (slower but unlimited memory):
 ### Tiles don't match full image
 
 **Problem:** Different camera positions or configurations
+
 **Solution:** Use `generate_full_image.py` + `split_image_to_tiles.py` workflow for guaranteed consistency
 
 ### Import errors in Python
 
 **Problem:** Package paths not set correctly
+
 **Solution:**
+
 ```python
 # Add to top of script if needed
 import sys
@@ -548,9 +594,11 @@ To improve real-world performance:
 3. **Augmentation**: Additional transforms in training
 4. **Fine-tuning**: Pre-train on synthetic, fine-tune on real
 
-### Depth Map Usage
+### Distance Map Usage
 
-Use depth maps for:
+Distance maps provide actual distance from camera to each point (like real depth cameras such as Zed), not z-buffer depth.
+
+Use distance maps for:
 
 - **3D reconstruction**: Estimate flower positions in 3D space
 - **Distance-aware detection**: Filter by working distance
@@ -559,14 +607,14 @@ Use depth maps for:
 ```python
 import numpy as np
 
-# Load depth map
-depth = np.load("dataset_blenderproc/depth/000000.npy")
+# Load distance map
+distance = np.load("dataset_blenderproc/distance/000000.npy")
 
 # Convert to meters
-depth_meters = depth / 1000.0  # mm to m
+distance_meters = distance / 1000.0  # mm to m
 
-# Filter by distance
-mask = (depth_meters > 1.0) & (depth_meters < 3.0)
+# Filter by distance (robot working range)
+mask = (distance_meters > 1.0) & (distance_meters < 3.0)
 ```
 
 ## Scripts Reference
@@ -574,9 +622,11 @@ mask = (depth_meters > 1.0) & (depth_meters < 3.0)
 ### Core Scripts
 
 #### `scripts/generate_orchard.py`
+
 Generates reusable orchard scene with trees and flowers.
 
 **Usage:**
+
 ```bash
 blender --background --python scripts/generate_orchard.py
 ```
@@ -586,21 +636,25 @@ blender --background --python scripts/generate_orchard.py
 **Config:** Orchard layout, tree parameters, flower distribution
 
 #### `scripts/generate_dataset.py`
+
 BlenderProc-based dataset generation with tiled rendering and COCO annotations.
 
 **Usage:**
+
 ```bash
 blenderproc run scripts/generate_dataset.py
 ```
 
-**Output:** `dataset_blenderproc/` with tiles, depth, and annotations
+**Output:** `dataset_blenderproc/` with tiles, distance, and annotations
 
 **Config:** Camera poses, tile settings, rendering parameters
 
 #### `scripts/generate_full_image.py`
+
 Renders single full-resolution image of one tree.
 
 **Usage:**
+
 ```bash
 blender --background --python scripts/generate_full_image.py
 ```
@@ -616,9 +670,11 @@ blender --background --python scripts/generate_full_image.py
 ### Testing Scripts
 
 #### `scripts/test_single_tree.py`
+
 Tests flower placement on a single tree.
 
 **Usage:**
+
 ```bash
 blender --background --python scripts/test_single_tree.py
 ```
@@ -626,9 +682,11 @@ blender --background --python scripts/test_single_tree.py
 **Output:** Console output with flower count
 
 #### `scripts/test_flower_positions.py`
+
 Tests flower positioning system.
 
 **Usage:**
+
 ```bash
 blender --background --python scripts/test_flower_positions.py
 ```
@@ -651,7 +709,9 @@ from src.flower_generator import AppleFlowerSpec
 ### Adding Features
 
 #### New Flower Stages
+
 Edit `src/flower_generator.py`:
+
 ```python
 def generate_flower_params():
     stages = {
@@ -663,7 +723,9 @@ def generate_flower_params():
 ```
 
 #### Custom Tree Shapes
+
 Modify Sapling parameters in `generate_orchard.py`:
+
 ```python
 tree_params = {
     "0": 0,           # Tree shape preset
@@ -674,7 +736,9 @@ tree_params = {
 ```
 
 #### Different Orchard Layouts
+
 Adjust grid parameters in `generate_orchard.py`:
+
 ```python
 CONFIG = {
     "num_rows": 5,              # More rows
@@ -684,7 +748,9 @@ CONFIG = {
 ```
 
 #### Custom Camera Trajectories
+
 Modify `get_camera_pose_realistic()` in `generate_dataset.py`:
+
 ```python
 def get_camera_pose_realistic(tree_position, image_idx):
     # Custom movement pattern
@@ -695,7 +761,7 @@ def get_camera_pose_realistic(tree_position, image_idx):
 
 ## Pipeline Architecture
 
-```
+```text
 ┌─────────────────────────────────────────────────────────────────┐
 │                    ORCHARD GENERATION                           │
 │  (scripts/generate_orchard.py)                                  │
@@ -717,7 +783,7 @@ def get_camera_pose_realistic(tree_position, image_idx):
 │  │  • 640x640 tiles     │      │  • 5328x4608 full   │       │
 │  │  • COCO annotations  │      │  • Split to tiles   │       │
 │  │  • Occlusion aware   │      │  • Consistent view  │       │
-│  │  • Depth maps        │      │  • Research use     │       │
+│  │  • Distance maps     │      │  • Research use     │       │
 │  └──────────┬───────────┘      └──────────┬──────────┘       │
 │             │                              │                   │
 │             ▼                              ▼                   │
@@ -732,7 +798,7 @@ def get_camera_pose_realistic(tree_position, image_idx):
 │  • YOLO (Object Detection)                                     │
 │  • Custom models                                               │
 └─────────────────────────────────────────────────────────────────┘
-```
+```text
 
 ## Related Projects
 
