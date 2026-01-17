@@ -15,6 +15,19 @@ This system generates synthetic training data of apple orchards with realistic f
 - **Tiled Rendering**: Memory-efficient 640x640 tiles from 5328x4608 virtual resolution
 - **Basler Camera**: Accurate camera specifications (13.30mm x 11.53mm sensor)
 
+## Example Output
+
+### RGB Render
+![RGB Render](img/demo_rgb.png)
+
+### Distance Map
+![Distance Map](img/demo_distance.png)
+
+### Segmentation Maps
+| Category Segmentation | Innstance Segmentation |
+|:---------------------:|:--------------------:|
+| ![Category Segmap](img/demo_segmap_by_category.png) | ![Colored Segmap](img/demo_segmap_colored.png) |
+
 ## Requirements
 
 - **Blender 5.0+** (with Sapling Tree Gen addon enabled)

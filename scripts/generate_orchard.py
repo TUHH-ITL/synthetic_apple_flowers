@@ -84,7 +84,7 @@ TREE_PARAMS = {
     "rotate_l1": (130, 150),  # Primary rotation
     "rotate_l2": (130, 150),  # Secondary rotation
     "rotate_l3": (70, 90),  # Tertiary rotation
-    "leafScale": (50.0, 58.0),  # Leaf size variation
+    "leafScale": (35.0, 40.6),  # Leaf size variation (70% of original)
     "leafScaleX": (0.85, 0.95),  # Leaf width variation
     "leaves": (18, 22),  # Leaf count per branch
     "bend": (0.2, 0.4),  # Leaf bend amount
