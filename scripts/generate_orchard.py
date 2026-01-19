@@ -12,24 +12,22 @@ Creates 3 rows of 5 trees (15 total) with realistic variations in:
 import sys
 import random
 from pathlib import Path
-
+from src import (
+    AccurateFlowerLibrary,
+    assign_materials_to_tree,
+    place_accurate_flowers_on_tree,
+)
 import bpy
 from mathutils import Vector, Euler
+
+# Enable Sapling addon (required for tree generation)
+import addon_utils
 
 # Add package to Python path
 project_root = Path(bpy.data.filepath).parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
-from src import (
-    AccurateFlowerLibrary,
-    assign_materials_to_tree,
-    place_accurate_flowers_on_tree,
-)
-
-# Enable Sapling addon (required for tree generation)
-import sys
-import addon_utils
 
 # Add Sapling addon path
 sapling_path = (

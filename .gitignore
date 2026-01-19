@@ -6,3 +6,6 @@ src/__pycache__
 
 # Ignore 3D assets (I do not have the rights to share them)
 assets
+
+*.blend*
+
