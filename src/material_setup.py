@@ -1,11 +1,11 @@
-"""
-Material Setup for Apple Tree, Leaves, and Flower Petals
+"""Material Setup for Apple Tree, Leaves, and Flower Petals
 
 Creates PBR materials using 4K texture maps from assets folder
 """
 
-from pathlib import Path
 import random
+from pathlib import Path
+
 import bpy
 
 
@@ -19,8 +19,7 @@ def get_project_root():
 
 
 def create_bark_material():
-    """
-    Create PBR material for tree bark using beech bark textures
+    """Create PBR material for tree bark using beech bark textures
 
     Returns:
         bpy.types.Material: The created bark material
@@ -61,7 +60,11 @@ def create_bark_material():
     node_tex_coord.location = (-1200, 0)
 
     node_mapping = nodes.new("ShaderNodeMapping")
-    node_mapping.inputs["Scale"].default_value = (20.0, 1.0, 1.0)  # Scale X by 20
+    node_mapping.inputs["Scale"].default_value = (
+        4.0,
+        1.0,
+        1.0,
+    )  # Scale X by 2
     node_mapping.location = (-1000, 0)
     links.new(node_tex_coord.outputs["UV"], node_mapping.inputs["Vector"])
 
@@ -81,7 +84,10 @@ def create_bark_material():
     node_normal_tex.image.colorspace_settings.name = "Non-Color"
     node_normal_tex.location = (-400, -200)
     links.new(node_mapping.outputs["Vector"], node_normal_tex.inputs["Vector"])
-    links.new(node_normal_tex.outputs["Color"], node_normal_map.inputs["Color"])
+    links.new(
+        node_normal_tex.outputs["Color"],
+        node_normal_map.inputs["Color"],
+    )
     links.new(node_normal_map.outputs["Normal"], node_bsdf.inputs["Normal"])
 
     # Roughness
@@ -116,8 +122,7 @@ def create_bark_material():
 
 
 def create_leaf_material():
-    """
-    Create PBR material for apple tree leaves with transparency
+    """Create PBR material for apple tree leaves with transparency
 
     Returns:
         bpy.types.Material: The created leaf material
@@ -176,7 +181,10 @@ def create_leaf_material():
     node_normal_tex.image = bpy.data.images.load(str(textures["normal"]))
     node_normal_tex.image.colorspace_settings.name = "Non-Color"
     node_normal_tex.location = (-400, -200)
-    links.new(node_normal_tex.outputs["Color"], node_normal_map.inputs["Color"])
+    links.new(
+        node_normal_tex.outputs["Color"],
+        node_normal_map.inputs["Color"],
+    )
     links.new(node_normal_map.outputs["Normal"], node_bsdf.inputs["Normal"])
 
     # Roughness
@@ -195,7 +203,9 @@ def create_leaf_material():
 
     # Translucency texture
     node_translucency = nodes.new("ShaderNodeTexImage")
-    node_translucency.image = bpy.data.images.load(str(textures["translucency"]))
+    node_translucency.image = bpy.data.images.load(
+        str(textures["translucency"]),
+    )
     node_translucency.image.colorspace_settings.name = "sRGB"
     node_translucency.location = (-800, -400)
 
@@ -211,7 +221,10 @@ def create_leaf_material():
     # Translucent BSDF for light transmission
     node_translucent = nodes.new("ShaderNodeBsdfTranslucent")
     node_translucent.location = (200, -400)
-    links.new(node_multiply.outputs["Result"], node_translucent.inputs["Color"])
+    links.new(
+        node_multiply.outputs["Result"],
+        node_translucent.inputs["Color"],
+    )
 
     # Add Shader to combine Principled BSDF and Translucent BSDF
     node_add_shader = nodes.new("ShaderNodeAddShader")
@@ -224,23 +237,30 @@ def create_leaf_material():
 
     # Displacement mapping
     node_displacement_tex = nodes.new("ShaderNodeTexImage")
-    node_displacement_tex.image = bpy.data.images.load(str(textures["displacement"]))
+    node_displacement_tex.image = bpy.data.images.load(
+        str(textures["displacement"]),
+    )
     node_displacement_tex.image.colorspace_settings.name = "Non-Color"
     node_displacement_tex.location = (200, -600)
 
     node_displacement = nodes.new("ShaderNodeDisplacement")
     node_displacement.inputs["Scale"].default_value = 0.2
     node_displacement.location = (400, -600)
-    links.new(node_displacement_tex.outputs["Color"], node_displacement.inputs["Height"])
-    links.new(node_displacement.outputs["Displacement"], node_output.inputs["Displacement"])
+    links.new(
+        node_displacement_tex.outputs["Color"],
+        node_displacement.inputs["Height"],
+    )
+    links.new(
+        node_displacement.outputs["Displacement"],
+        node_output.inputs["Displacement"],
+    )
 
     print(f"  ✓ Created leaf material: {mat_name}")
     return mat
 
 
 def create_petal_material(pink_level="medium"):
-    """
-    Create PBR material for flower petals with translucency
+    """Create PBR material for flower petals with translucency
 
     Args:
         pink_level: Pink color level - "white", "light", "medium", or "heavy"
@@ -284,11 +304,13 @@ def create_petal_material(pink_level="medium"):
     }
 
     textures = {
-        "base_color": assets_dir / base_color_files.get(pink_level, "base_color_medium_pink.png"),
+        "base_color": assets_dir
+        / base_color_files.get(pink_level, "base_color_medium_pink.png"),
         "normal": assets_dir / "normal_map.png",
         "roughness": assets_dir / "roughness_map.png",
         "opacity": assets_dir / "opacity_map.png",
-        "translucency": assets_dir / translucency_files.get(pink_level, "translucency_pink.png"),
+        "translucency": assets_dir
+        / translucency_files.get(pink_level, "translucency_pink.png"),
     }
 
     # Create shader nodes
@@ -309,24 +331,45 @@ def create_petal_material(pink_level="medium"):
         node_color_boost = nodes.new("ShaderNodeHueSaturation")
         node_color_boost.location = (-400, 400)
         # Strong shift hue towards red: -0.08 to -0.03 (negative = towards red)
-        node_color_boost.inputs["Hue"].default_value = 0.5 + random.uniform(-0.08, -0.03)
+        node_color_boost.inputs["Hue"].default_value = 0.5 + random.uniform(
+            -0.08,
+            -0.03,
+        )
         # EXTREME saturation increase: 2.2x to 3.5x for ultra-intense color
-        node_color_boost.inputs["Saturation"].default_value = random.uniform(2.2, 3.5)
+        node_color_boost.inputs["Saturation"].default_value = random.uniform(
+            2.2,
+            3.5,
+        )
         # Strong value increase for vibrancy: 1.2x to 1.5x
-        node_color_boost.inputs["Value"].default_value = random.uniform(1.2, 1.5)
+        node_color_boost.inputs["Value"].default_value = random.uniform(
+            1.2,
+            1.5,
+        )
 
-        links.new(node_base_color.outputs["Color"], node_color_boost.inputs["Color"])
+        links.new(
+            node_base_color.outputs["Color"],
+            node_color_boost.inputs["Color"],
+        )
 
         # Then add subtle per-petal randomization on top
         node_hue_sat = nodes.new("ShaderNodeHueSaturation")
         node_hue_sat.location = (-200, 400)
         hue_shift = random.uniform(-0.015, 0.015)
         node_hue_sat.inputs["Hue"].default_value = 0.5 + hue_shift
-        node_hue_sat.inputs["Saturation"].default_value = random.uniform(0.95, 1.05)
+        node_hue_sat.inputs["Saturation"].default_value = random.uniform(
+            0.95,
+            1.05,
+        )
         node_hue_sat.inputs["Value"].default_value = 1.0
 
-        links.new(node_color_boost.outputs["Color"], node_hue_sat.inputs["Color"])
-        links.new(node_hue_sat.outputs["Color"], node_bsdf.inputs["Base Color"])
+        links.new(
+            node_color_boost.outputs["Color"],
+            node_hue_sat.inputs["Color"],
+        )
+        links.new(
+            node_hue_sat.outputs["Color"],
+            node_bsdf.inputs["Base Color"],
+        )
     else:
         # Subtle hue randomization for light/medium/white levels
         node_hue_sat = nodes.new("ShaderNodeHueSaturation")
@@ -339,8 +382,14 @@ def create_petal_material(pink_level="medium"):
         node_hue_sat.inputs["Saturation"].default_value = sat_variation
         node_hue_sat.inputs["Value"].default_value = 1.0  # No value change
 
-        links.new(node_base_color.outputs["Color"], node_hue_sat.inputs["Color"])
-        links.new(node_hue_sat.outputs["Color"], node_bsdf.inputs["Base Color"])
+        links.new(
+            node_base_color.outputs["Color"],
+            node_hue_sat.inputs["Color"],
+        )
+        links.new(
+            node_hue_sat.outputs["Color"],
+            node_bsdf.inputs["Base Color"],
+        )
 
     # Normal Map
     node_normal_map = nodes.new("ShaderNodeNormalMap")
@@ -350,7 +399,10 @@ def create_petal_material(pink_level="medium"):
     node_normal_tex.image = bpy.data.images.load(str(textures["normal"]))
     node_normal_tex.image.colorspace_settings.name = "Non-Color"
     node_normal_tex.location = (-400, -200)
-    links.new(node_normal_tex.outputs["Color"], node_normal_map.inputs["Color"])
+    links.new(
+        node_normal_tex.outputs["Color"],
+        node_normal_map.inputs["Color"],
+    )
     links.new(node_normal_map.outputs["Normal"], node_bsdf.inputs["Normal"])
 
     # Roughness
@@ -369,7 +421,9 @@ def create_petal_material(pink_level="medium"):
 
     # Translucency texture
     node_translucency = nodes.new("ShaderNodeTexImage")
-    node_translucency.image = bpy.data.images.load(str(textures["translucency"]))
+    node_translucency.image = bpy.data.images.load(
+        str(textures["translucency"]),
+    )
     node_translucency.image.colorspace_settings.name = "sRGB"
     node_translucency.location = (-800, -400)
 
@@ -385,7 +439,10 @@ def create_petal_material(pink_level="medium"):
     # Translucent BSDF for light transmission
     node_translucent = nodes.new("ShaderNodeBsdfTranslucent")
     node_translucent.location = (200, -400)
-    links.new(node_multiply.outputs["Result"], node_translucent.inputs["Color"])
+    links.new(
+        node_multiply.outputs["Result"],
+        node_translucent.inputs["Color"],
+    )
 
     # Add Shader to combine Principled BSDF and Translucent BSDF
     node_add_shader = nodes.new("ShaderNodeAddShader")
@@ -400,9 +457,13 @@ def create_petal_material(pink_level="medium"):
     return mat
 
 
-def assign_materials_to_tree(tree_obj, flower_objects=None, apply_leaf_uvs=True, petal_pink_level=None):
-    """
-    Assign appropriate materials to tree and flowers
+def assign_materials_to_tree(
+    tree_obj,
+    flower_objects=None,
+    apply_leaf_uvs=True,
+    petal_pink_level=None,
+):
+    """Assign appropriate materials to tree and flowers
 
     Args:
         tree_obj: The tree mesh object
@@ -456,7 +517,9 @@ def assign_materials_to_tree(tree_obj, flower_objects=None, apply_leaf_uvs=True,
                 leaves_obj.data.materials[0] = leaf_mat
             else:
                 leaves_obj.data.materials.append(leaf_mat)
-            print(f"  ✓ Assigned leaf material to separate leaves object: {leaves_obj.name}")
+            print(
+                f"  ✓ Assigned leaf material to separate leaves object: {leaves_obj.name}",
+            )
 
             # Apply UV mapping to leaves object (material slot 0, since it's a separate object)
             apply_leaf_uv_mapping(leaves_obj, material_slot_index=0)
@@ -486,7 +549,9 @@ def assign_materials_to_tree(tree_obj, flower_objects=None, apply_leaf_uvs=True,
                         apply_petal_uv_planar(child)
                         petal_count += 1
 
-        print(f"  ✓ Preserved stage-based petal materials for {len(flower_objects)} flower instances")
+        print(
+            f"  ✓ Preserved stage-based petal materials for {len(flower_objects)} flower instances",
+        )
         print(f"  ✓ Applied UV mapping to {petal_count} petals")
 
     print("  ✓ Material assignment complete!")

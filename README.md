@@ -8,12 +8,11 @@ This system generates synthetic training data of apple orchards with realistic f
 
 - **Randomized Procedural Flowers**: Real-world measurements (18-25mm petals, 4-7mm stamens, 30-45mm diameter)
 - **Three Growth Stages**: Pink bud, early bloom, and full bloom
-- **Realistic Clustering**: 4-6 flowers per cluster with king bloom hierarchy
-- **Realistic Orchard Layout**: 4m row spacing matching real agricultural setups
+- **Clustering**: 4-6 flowers per cluster with king bloom hierarchy
 - **Photorealistic Rendering**: HDRI lighting with Cycles renderer
 - **Instance Segmentation**: COCO format annotations with occlusion awareness
 - **Tiled Rendering**: Memory-efficient 640x640 tiles from 5328x4608 virtual resolution
-- **Basler Camera**: Accurate camera specifications (13.30mm x 11.53mm sensor)
+- **Basler Camera**: Camera specifications (13.30mm x 11.53mm sensor)
 
 ## Example Output
 
@@ -88,7 +87,7 @@ Free HDRIs available from: [Poly Haven](https://polyhaven.com/hdris)
 
 ### Step 1: Generate Orchard (One-time Setup)
 
-Generate a realistic orchard with trees and flowers:
+Generate an orchard with trees and flowers:
 
 ```bash
 # IMPORTANT: Use Blender 4.2.1 for compatibility with BlenderProc
@@ -107,7 +106,7 @@ blender --background --python scripts/generate_orchard.py
 
 - Creates 3x3 grid of apple trees (4m row spacing)
 - Generates 30 flower variants (pink bud, early bloom, full bloom)
-- Places ~60-80 flowers per tree in realistic clusters
+- Places ~60-80 flowers per tree in clusters
 - Saves complete scene to `orchard.blend`
 
 **Time:** ~5-10 minutes
@@ -258,7 +257,7 @@ CONFIG = {
 
 `orchard.blend`:
 
-- 3x3 grid of apple trees with realistic spacing
+- grid of apple trees with realistic spacing
 - 30 flower variants in library (pink bud, early bloom, full bloom)
 - ~60-80 positioned flowers per tree
 - Reusable for multiple dataset generations
@@ -409,7 +408,7 @@ This wide FOV captures multiple trees and surrounding context, ideal for agricul
 - **4-6 flowers per cluster** (typically 5)
 - **King bloom**: Central flower, 20% larger, opens first
 - **King bloom hierarchy**: Always at least as developed as secondary flowers
-- **Spacing**: ~30mm cluster diameter (biologically accurate)
+- **Spacing**: ~30mm cluster diameter
 
 ### Morphological Accuracy
 
@@ -714,8 +713,8 @@ The `src/` package uses standard Python imports:
 
 ```python
 # In any script:
-from src import AccurateFlowerLibrary
-from src import place_accurate_flowers_on_tree
+from src import FlowerLibrary
+from src import place_flowers_on_tree
 from src.flower_generator import AppleFlowerSpec
 ```
 

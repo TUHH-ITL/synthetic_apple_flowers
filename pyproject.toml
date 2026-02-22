@@ -5,6 +5,13 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "accelerate>=1.12.0",
+    "albumentations>=2.0.8",
+    "blenderproc>=2.8.0",
     "bpy",
     "mathutils>=3.3.0",
+    "pycocotools>=2.0.11",
+    "torch>=2.10.0",
+    "torchvision>=0.25.0",
+    "transformers>=5.0.0",
 ]

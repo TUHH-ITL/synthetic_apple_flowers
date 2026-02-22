@@ -1,5 +1,4 @@
-"""
-Generate a demonstration apple tree orchard with specific variations
+"""Generate a demonstration apple tree orchard with specific variations
 
 Creates 1 row of 4 trees with specific flower counts and colors:
 - Tree 1: Many flowers (~1000), very pink
@@ -8,27 +7,23 @@ Creates 1 row of 4 trees with specific flower counts and colors:
 - Tree 4: Few flowers (~50), white
 """
 
-import sys
 import random
+import sys
 from pathlib import Path
 
 import bpy
-from mathutils import Vector, Euler
+from mathutils import Euler, Vector
 
 # Add package to Python path
 project_root = Path(bpy.data.filepath).parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
-from src import (
-    AccurateFlowerLibrary,
-    assign_materials_to_tree,
-    place_accurate_flowers_on_tree,
-)
-
 # Enable Sapling addon (required for tree generation)
 import sys
+
 import addon_utils
+from src import FlowerLibrary, assign_materials_to_tree, place_flowers_on_tree
 
 # Add Sapling addon path
 sapling_path = (
@@ -141,8 +136,7 @@ def random_in_range(range_tuple):
 
 
 def random_tree_params(seed_base):
-    """
-    Generate randomized tree parameters for domain randomization
+    """Generate randomized tree parameters for domain randomization
 
     Args:
         seed_base: Base seed for this tree (for reproducibility)
@@ -204,8 +198,7 @@ def random_tree_params(seed_base):
 
 
 def get_tree_position(row, col):
-    """
-    Calculate tree position in orchard grid with minimal randomization
+    """Calculate tree position in orchard grid with minimal randomization
 
     Args:
         row: Row index
@@ -221,31 +214,32 @@ def get_tree_position(row, col):
 
     # Add minimal random jitter
     x += random.uniform(
-        -ORCHARD_LAYOUT["position_jitter"], ORCHARD_LAYOUT["position_jitter"]
+        -ORCHARD_LAYOUT["position_jitter"],
+        ORCHARD_LAYOUT["position_jitter"],
     )
     y += random.uniform(
-        -ORCHARD_LAYOUT["position_jitter"], ORCHARD_LAYOUT["position_jitter"]
+        -ORCHARD_LAYOUT["position_jitter"],
+        ORCHARD_LAYOUT["position_jitter"],
     )
 
     return Vector((x, y, z))
 
 
 def get_tree_rotation():
-    """
-    Get randomized tree rotation
+    """Get randomized tree rotation
 
     Returns:
         Euler: Rotation angles
     """
     z_rotation = random.uniform(
-        -ORCHARD_LAYOUT["rotation_jitter"], ORCHARD_LAYOUT["rotation_jitter"]
+        -ORCHARD_LAYOUT["rotation_jitter"],
+        ORCHARD_LAYOUT["rotation_jitter"],
     )
     return Euler((0, 0, z_rotation * 3.14159 / 180.0), "XYZ")
 
 
 def generate_single_tree(tree_id, position, library, demo_config):
-    """
-    Generate a single tree with specific demonstration parameters
+    """Generate a single tree with specific demonstration parameters
 
     Args:
         tree_id: Unique tree identifier
@@ -263,13 +257,17 @@ def generate_single_tree(tree_id, position, library, demo_config):
     # Generate random tree parameters
     tree_params = random_tree_params(seed_base=2000 + tree_id * 100)
 
-    print(f"  Position: ({position.x:.0f}, {position.y:.0f}, {position.z:.0f}) mm")
     print(
-        f"  Height: {tree_params['scale']:.0f} mm ({tree_params['scale'] / 1000:.1f} m)"
+        f"  Position: ({position.x:.0f}, {position.y:.0f}, {position.z:.0f}) mm",
     )
-    print(f"  Levels: {tree_params['levels']}, Branches: {tree_params['branches']}")
     print(
-        f"  Leaves: {tree_params['leaves']} per branch, scale: {tree_params['leafScale']:.1f}"
+        f"  Height: {tree_params['scale']:.0f} mm ({tree_params['scale'] / 1000:.1f} m)",
+    )
+    print(
+        f"  Levels: {tree_params['levels']}, Branches: {tree_params['branches']}",
+    )
+    print(
+        f"  Leaves: {tree_params['leaves']} per branch, scale: {tree_params['leafScale']:.1f}",
     )
 
     # Deselect all before creating tree
@@ -306,7 +304,7 @@ def generate_single_tree(tree_id, position, library, demo_config):
     tree.rotation_euler = get_tree_rotation()
 
     print(
-        f"  Tree created: {tree.name} at ({position.x:.0f}, {position.y:.0f}, {position.z:.0f})"
+        f"  Tree created: {tree.name} at ({position.x:.0f}, {position.y:.0f}, {position.z:.0f})",
     )
 
     # Use specific flower parameters from demo config
@@ -315,12 +313,12 @@ def generate_single_tree(tree_id, position, library, demo_config):
     pink_level = demo_config["pink_level"]
 
     print(
-        f"  Flower clusters: {target_clusters}, size: {cluster_size_min}-{cluster_size_max}"
+        f"  Flower clusters: {target_clusters}, size: {cluster_size_min}-{cluster_size_max}",
     )
     print(f"  Pink level: {pink_level}")
 
     # Place flowers
-    flowers = place_accurate_flowers_on_tree(
+    flowers = place_flowers_on_tree(
         tree,
         library,
         target_clusters=target_clusters,
@@ -331,14 +329,12 @@ def generate_single_tree(tree_id, position, library, demo_config):
 
 
 def generate_demo_orchard():
-    """
-    Generate demonstration orchard with 1 row of 4 trees
-    """
+    """Generate demonstration orchard with 1 row of 4 trees"""
     print("\n" + "=" * 70)
     print("DEMONSTRATION APPLE ORCHARD GENERATION")
     print("=" * 70)
     print(
-        f"Layout: {ORCHARD_LAYOUT['rows']} row x {ORCHARD_LAYOUT['trees_per_row']} trees"
+        f"Layout: {ORCHARD_LAYOUT['rows']} row x {ORCHARD_LAYOUT['trees_per_row']} trees",
     )
     print(f"Tree spacing: {ORCHARD_LAYOUT['tree_spacing'] / 1000:.1f}m")
     print("=" * 70)
@@ -349,7 +345,7 @@ def generate_demo_orchard():
 
     # Step 2: Generate flower library
     print("\n[2/4] Generating flower library...")
-    library = AccurateFlowerLibrary()
+    library = FlowerLibrary()
     library.generate(num_variants=35)
 
     print("  Library generated:")
@@ -371,7 +367,10 @@ def generate_demo_orchard():
 
         # Generate tree with specific parameters
         tree, flowers, pink_level = generate_single_tree(
-            tree_id, position, library, demo_config
+            tree_id,
+            position,
+            library,
+            demo_config,
         )
 
         # Apply materials with this tree's pink level
@@ -395,7 +394,7 @@ def generate_demo_orchard():
     for i, (tree, pink_level) in enumerate(all_trees):
         config = DEMO_TREES[i]
         print(
-            f"  Tree {i + 1}: {config['flower_clusters']} clusters, {pink_level} pink"
+            f"  Tree {i + 1}: {config['flower_clusters']} clusters, {pink_level} pink",
         )
 
     print(f"\nFlowers: {total_flowers}")

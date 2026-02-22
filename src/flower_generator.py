@@ -1,5 +1,4 @@
-"""
-Paste into Blender's scripting workspace to generate randomized flower models.
+"""Paste into Blender's scripting workspace to generate randomized flower models.
 All dimensions in MILLIMETERS, converted to Blender units (1 BU = 1mm)
 """
 
@@ -14,7 +13,7 @@ from mathutils import Vector
 from .material_setup import create_petal_material
 
 # ============================================================================
-# ACCURATE MEASUREMENTS (in millimeters)
+# MEASUREMENTS (in millimeters)
 # ============================================================================
 
 
@@ -23,7 +22,10 @@ class AppleFlowerSpec:
 
     # Petals - dimensions for realistic roundish/obovate shape
     PETAL_LENGTH = (15, 25)  # mm
-    PETAL_WIDTH_RATIO = (0.65, 0.85)  # width-to-length ratio for realistic variation
+    PETAL_WIDTH_RATIO = (
+        0.65,
+        0.85,
+    )  # width-to-length ratio for realistic variation
     PETAL_THICKNESS = (0.2, 0.4)  # mm
 
     # Stamens
@@ -104,20 +106,27 @@ def evaluate_bspline(control_points, t):
 # ============================================================================
 
 
-def create_petal_object(params, petal_id, base_length, base_width_ratio, name="Petal"):
-    """Create oval/obovate petal with accurate dimensions
+def create_petal_object(
+    params,
+    petal_id,
+    base_length,
+    base_width_ratio,
+    name="Petal",
+):
+    """Create oval/obovate petal with dimensions.
 
     Uses flower-level base dimensions with only ±5% per-petal variation
     Width is calculated from length * width_ratio for realistic roundish/obovate shapes
     Stage-specific curvature: pink_bud=very convex, early_bloom=moderately convex, full_bloom=slight convex/concave
     """
-
     bm = bmesh.new()
     stage = params["stage"]
 
     # Use flower-level base dimensions with only ±5% per-petal variation
     length = base_length * random.uniform(0.95, 1.05)
-    width = length * base_width_ratio * random.uniform(0.95, 1.05)  # Width derived from length and ratio
+    width = (
+        length * base_width_ratio * random.uniform(0.95, 1.05)
+    )  # Width derived from length and ratio
 
     # Pink buds: shorter petals (1/3 to 2/3 of normal size)
     if stage == "pink_bud":
@@ -125,10 +134,16 @@ def create_petal_object(params, petal_id, base_length, base_width_ratio, name="P
         curvature_strength = random.uniform(0.9, 1.1)
         fold_strength = random.uniform(10.0, 15)  # Strong fold for closed bud
     elif stage == "early_bloom":
-        curvature_strength = random.uniform(0.4, 0.6)  # Around 0.5 with variation
+        curvature_strength = random.uniform(
+            0.4,
+            0.6,
+        )  # Around 0.5 with variation
         fold_strength = random.uniform(2.8, 5.2)  # Medium fold
     else:  # full_bloom
-        curvature_strength = random.uniform(0.15, 0.25)  # Around 0.2 with variation
+        curvature_strength = random.uniform(
+            0.15,
+            0.25,
+        )  # Around 0.2 with variation
         fold_strength = random.uniform(0.0, 0.3)  # Minimal to no fold
 
     # Oval/obovate shape - pink buds wider at base
@@ -196,7 +211,9 @@ def create_petal_object(params, petal_id, base_length, base_width_ratio, name="P
 
             # Positive fold_amount makes edges come together (trough)
             # The fold modifies X to bring edges inward
-            fold_amount = 1 * fold_strength * distance_from_center * fold_falloff
+            fold_amount = (
+                1 * fold_strength * distance_from_center * fold_falloff
+            )
             fold_factor = 1.0 - fold_amount * 0.15  # Reduce X by up to 15%
 
             z *= fold_factor
@@ -215,9 +232,26 @@ def create_petal_object(params, petal_id, base_length, base_width_ratio, name="P
     for row in all_verts:
         for vert in row:
             # Use vertex position for noise sampling (pseudo-random based on position)
-            noise_x = math.sin(vert.co.x * noise_scale + vert.co.y * noise_scale * 0.7) * noise_intensity
-            noise_y = math.cos(vert.co.x * noise_scale * 0.6 + vert.co.y * noise_scale) * noise_intensity
-            noise_z = math.sin(vert.co.x * noise_scale * 0.8 + vert.co.y * noise_scale * 1.2) * noise_intensity * 0.5
+            noise_x = (
+                math.sin(
+                    vert.co.x * noise_scale + vert.co.y * noise_scale * 0.7,
+                )
+                * noise_intensity
+            )
+            noise_y = (
+                math.cos(
+                    vert.co.x * noise_scale * 0.6 + vert.co.y * noise_scale,
+                )
+                * noise_intensity
+            )
+            noise_z = (
+                math.sin(
+                    vert.co.x * noise_scale * 0.8
+                    + vert.co.y * noise_scale * 1.2,
+                )
+                * noise_intensity
+                * 0.5
+            )
 
             # Apply noise displacement
             vert.co.x += noise_x
@@ -264,7 +298,6 @@ def create_petal_object(params, petal_id, base_length, base_width_ratio, name="P
 
 def create_stamen_object(params, stamen_id, name="Stamen"):
     """Create stamen with curved filament"""
-
     bm = bmesh.new()
     spec = AppleFlowerSpec()
 
@@ -304,7 +337,12 @@ def create_stamen_object(params, stamen_id, name="Stamen"):
             idx3 = (i + 1) * segments + j_next
             idx4 = (i + 1) * segments + j
             bm.faces.new(
-                [bm.verts[idx1], bm.verts[idx2], bm.verts[idx3], bm.verts[idx4]]
+                [
+                    bm.verts[idx1],
+                    bm.verts[idx2],
+                    bm.verts[idx3],
+                    bm.verts[idx4],
+                ],
             )
 
     # Anther at top
@@ -338,7 +376,7 @@ def create_stamen_object(params, stamen_id, name="Stamen"):
                 anther_bot_verts[i_next],
                 anther_top_verts[i_next],
                 anther_top_verts[i],
-            ]
+            ],
         )
 
     # Cap anther
@@ -367,7 +405,6 @@ def create_stamen_object(params, stamen_id, name="Stamen"):
 
 def create_receptacle_object(params, name="Receptacle"):
     """Create cup-shaped receptacle"""
-
     bm = bmesh.new()
     spec = AppleFlowerSpec()
 
@@ -400,7 +437,12 @@ def create_receptacle_object(params, name="Receptacle"):
             idx3 = (i + 1) * segments_circ + j_next
             idx4 = (i + 1) * segments_circ + j
             bm.faces.new(
-                [bm.verts[idx1], bm.verts[idx2], bm.verts[idx3], bm.verts[idx4]]
+                [
+                    bm.verts[idx1],
+                    bm.verts[idx2],
+                    bm.verts[idx3],
+                    bm.verts[idx4],
+                ],
             )
 
     mesh = bpy.data.meshes.new(name)
@@ -422,7 +464,6 @@ def create_receptacle_object(params, name="Receptacle"):
 
 def create_sepal_object(params, sepal_id, name="Sepal"):
     """Create narrow, pointed sepal"""
-
     bm = bmesh.new()
     spec = AppleFlowerSpec()
 
@@ -449,7 +490,12 @@ def create_sepal_object(params, sepal_id, name="Sepal"):
     # Faces
     for i in range(len(left_verts) - 1):
         bm.faces.new(
-            [left_verts[i], left_verts[i + 1], right_verts[i + 1], right_verts[i]]
+            [
+                left_verts[i],
+                left_verts[i + 1],
+                right_verts[i + 1],
+                right_verts[i],
+            ],
         )
 
     mesh = bpy.data.meshes.new(f"{name}_{sepal_id}")
@@ -472,7 +518,6 @@ def create_sepal_object(params, sepal_id, name="Sepal"):
 
 def create_pedicel_object(params, name="Pedicel"):
     """Create flower stem"""
-
     bm = bmesh.new()
     spec = AppleFlowerSpec()
 
@@ -508,7 +553,12 @@ def create_pedicel_object(params, name="Pedicel"):
             idx3 = (i + 1) * segments + j_next
             idx4 = (i + 1) * segments + j
             bm.faces.new(
-                [bm.verts[idx1], bm.verts[idx2], bm.verts[idx3], bm.verts[idx4]]
+                [
+                    bm.verts[idx1],
+                    bm.verts[idx2],
+                    bm.verts[idx3],
+                    bm.verts[idx4],
+                ],
             )
 
     mesh = bpy.data.meshes.new(name)
@@ -556,9 +606,8 @@ def create_material(name, color):
 # ============================================================================
 
 
-def create_accurate_flower(params, variant_id):
-    """Assemble complete flower with dimensions"""
-
+def create_flower(params, variant_id):
+    """Assemble complete flower with dimensions."""
     spec = AppleFlowerSpec()
     flower_name = f"Flower_{variant_id:03d}"
     parts = {}
@@ -573,7 +622,10 @@ def create_accurate_flower(params, variant_id):
     parts["pedicel"] = create_pedicel_object(params, f"{flower_name}_Pedicel")
 
     # 2. Receptacle
-    parts["receptacle"] = create_receptacle_object(params, f"{flower_name}_Receptacle")
+    parts["receptacle"] = create_receptacle_object(
+        params,
+        f"{flower_name}_Receptacle",
+    )
 
     # 3. Sepals (5) - tilt will be set to match petals later
     parts["sepals"] = []
@@ -582,7 +634,11 @@ def create_accurate_flower(params, variant_id):
         sepal = create_sepal_object(params, i, f"{flower_name}_Sepal")
         angle = (i / 5) * 2 * math.pi
         offset = mm(2)  # Closer to center
-        sepal.location = (offset * math.cos(angle), offset * math.sin(angle), mm(-2))
+        sepal.location = (
+            offset * math.cos(angle),
+            offset * math.sin(angle),
+            mm(-2),
+        )
         # Rotation will be updated after we know petal tilt
         parts["sepals"].append(sepal)
 
@@ -608,7 +664,11 @@ def create_accurate_flower(params, variant_id):
 
     for i in range(5):
         petal = create_petal_object(
-            params, i, base_petal_length, base_width_ratio, f"{flower_name}_Petal"
+            params,
+            i,
+            base_petal_length,
+            base_width_ratio,
+            f"{flower_name}_Petal",
         )
         angle = (i / 5) * 2 * math.pi + (math.pi / 5)
         angle += random.uniform(-0.1, 0.1)
@@ -644,7 +704,10 @@ def create_accurate_flower(params, variant_id):
 
         for i in range(stamen_count):
             stamen = create_stamen_object(params, i, f"{flower_name}_Stamen")
-            angle = (i / stamen_count) * 2 * math.pi + random.uniform(-0.2, 0.2)
+            angle = (i / stamen_count) * 2 * math.pi + random.uniform(
+                -0.2,
+                0.2,
+            )
             r = stamen_ring_radius * random.uniform(0.6, 1.0)
 
             stamen.location = (r * math.cos(angle), r * math.sin(angle), mm(1))
@@ -666,7 +729,9 @@ def organize_flower(parts, flower_name, collection):
     collection.objects.link(empty)
 
     all_parts = (
-        [parts["pedicel"], parts["receptacle"]] + parts["sepals"] + parts["petals"]
+        [parts["pedicel"], parts["receptacle"]]
+        + parts["sepals"]
+        + parts["petals"]
     )
 
     # Add stamens if present
@@ -703,14 +768,14 @@ def generate_flower_params(stage="full_bloom"):
 
     s = stages[stage]
     # Add some color variation
-    color = tuple(max(0, min(1, c + random.uniform(-0.05, 0.05))) for c in s["color"])
+    color = tuple(
+        max(0, min(1, c + random.uniform(-0.05, 0.05))) for c in s["color"]
+    )
 
     return {"stage": stage, "openness": s["openness"], "color": color}
 
 
-def generate_accurate_library(num_variants=30):
-    """Generate library with accurate dimensions"""
-
+def generate_flower_library(num_variants=30):
     collection = bpy.data.collections.get("FlowerVariants")
     if collection:
         for obj in list(collection.objects):
@@ -753,7 +818,7 @@ def generate_accurate_library(num_variants=30):
     for stage, count in stages:
         for _ in range(count):
             params = generate_flower_params(stage)
-            parts, name = create_accurate_flower(params, variant_id)
+            parts, name = create_flower(params, variant_id)
             root = organize_flower(parts, name, collection)
             root.hide_set(True)
 
@@ -764,4 +829,4 @@ def generate_accurate_library(num_variants=30):
 
 
 if __name__ == "__main__":
-    library = generate_accurate_library(num_variants=30)
+    library = generate_flower_library(num_variants=30)
