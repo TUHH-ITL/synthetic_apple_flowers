@@ -1,13 +1,3 @@
-"""Generate a realistic apple tree orchard with domain randomization
-
-Creates 3 rows of 5 trees (15 total) with realistic variations in:
-- Tree structure (size, branching, shape)
-- Flower clusters (count, size, distribution)
-- Bloom progression (mixed stages per tree, but king bloom leads)
-- Petal color (one pink level per tree - species specific)
-- Spatial layout with realistic spacing
-"""
-
 import random
 import sys
 from pathlib import Path
@@ -169,7 +159,7 @@ TREE_PARAMS = {
     "radiusTweak_l2": (0.5, 0.6),  # Secondary branches slightly thinner
     "radiusTweak_l3": (0.2, 0.3),  # Tertiary branches much thinner
     # Leaf parameters
-    "leafScale": (33.0, 38.0),  # Leaf size variation
+    "leafScale": (36.0, 38.0),  # Leaf size variation
     "leafScaleX": (0.6, 0.7),  # Leaf width variation
     "leaves": (8, 12),  # Leaf count per branch
     "bend": (2, 4),  # Leaf bend amount
@@ -178,20 +168,25 @@ TREE_PARAMS = {
 # Flower cluster randomization
 FLOWER_PARAMS = {
     "target_clusters": (
-        10,
-        50,
+        15,
+        100,
     ),  # Number of clusters per tree (reduced for memory)
     "cluster_size_min": 3,  # Minimum flowers per cluster
     "cluster_size_max": 7,  # Maximum flowers per cluster
 }
 
 # Petal pink levels (one per tree - species specific)
-PINK_LEVELS = ["white", "light", "medium", "heavy"]
+PINK_LEVELS = [
+    "white",
+    "light",
+    "medium",
+    "heavy",
+]  # ["white", "light", "medium", "heavy"]
 
 # Orchard layout (in millimeters, since 1 BU = 1mm)
 ORCHARD_LAYOUT = {
     "rows": 2,
-    "trees_per_row": 5,
+    "trees_per_row": 2,
     "row_spacing": 4000.0,  # 4m between rows (for robot navigation)
     "tree_spacing": 1000.0,  # 1m between trees in a row
     "position_jitter": 100.0,  # Random position offset (±100mm)
@@ -431,7 +426,9 @@ def generate_single_tree(tree_id, position, library):
         tuple: (tree_object, flower_objects, pink_level)
     """
     print(f"\n{'=' * 70}")
-    print(f"GENERATING TREE {tree_id + 1}/15")
+    print(
+        f"GENERATING TREE {tree_id + 1}/{ORCHARD_LAYOUT['rows'] * ORCHARD_LAYOUT['trees_per_row']}",
+    )
     print(f"{'=' * 70}")
 
     # Generate random tree parameters
@@ -629,7 +626,7 @@ if __name__ == "__main__":
     print("  ✓ Viewport: clip_end=20000, shading=Material Preview")
 
     # Save to file uncompressed for compatibility with Blender 4.2.1
-    output_file = project_root / "orchard.blend"
+    output_file = project_root / "two_by_two_orchard.blend"
     bpy.ops.wm.save_as_mainfile(filepath=str(output_file), compress=False)
     print(f'Info: Saved as "{output_file.name}"')
     print(f"\n✓ Saved to: {output_file}")

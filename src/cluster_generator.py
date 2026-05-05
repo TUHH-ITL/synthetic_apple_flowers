@@ -147,7 +147,7 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
 
     # 1. Determine stage distribution for secondary flowers
     # Weighted toward earlier stages for realism
-    stage_weights = {"pink_bud": 0.30, "early_bloom": 0.45, "full_bloom": 0.25}
+    stage_weights = {"pink_bud": 0.50, "early_bloom": 0.45, "full_bloom": 0.05}
 
     # Sample stages for all secondary flowers first
     secondary_stages = random.choices(
@@ -342,9 +342,10 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
         # Stem direction points from receptacle DOWN to attachment (for flower orientation)
         stem_direction = -stem_direction_normalized
 
-        print(
-            f"  DEBUG: Secondary {i}: Target head at {target_head_position}, receptacle at {receptacle_position}, stem length: {scaled_secondary_pedicel_length:.1f}mm (scale: {secondary_scale:.2f}), stem dir: {stem_direction}",
-        )
+        if DEBUG:
+            print(
+                f"  DEBUG: Secondary {i}: Target head at {target_head_position}, receptacle at {receptacle_position}, stem length: {scaled_secondary_pedicel_length:.1f}mm (scale: {secondary_scale:.2f}), stem dir: {stem_direction}",
+            )
 
         secondary_data = {
             "position": receptacle_position,

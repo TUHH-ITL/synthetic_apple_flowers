@@ -61,4 +61,4 @@ __all__ = [
     "print_petal_uv_info",
 ]
 
-print(f"Blooming Apple Trees Generation package v{__version__} loaded")
+print("Blooming Apple Trees Generation package loaded")

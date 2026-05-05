@@ -23,7 +23,7 @@ This system generates synthetic training data of apple orchards with realistic f
 ![Distance Map](img/demo_distance.png)
 
 ### Segmentation Maps
-| Category Segmentation | Innstance Segmentation |
+| Category Segmentation | Instance Segmentation |
 |:---------------------:|:--------------------:|
 | ![Category Segmap](img/demo_segmap_by_category.png) | ![Colored Segmap](img/demo_segmap_colored.png) |
 
@@ -90,11 +90,11 @@ Free HDRIs available from: [Poly Haven](https://polyhaven.com/hdris)
 Generate an orchard with trees and flowers:
 
 ```bash
-# IMPORTANT: Use Blender 4.2.1 for compatibility with BlenderProc
+# IMPORTANT: Use Blender 4.2.x for compatibility with BlenderProc
 # If you have multiple Blender versions installed:
 /path/to/blender-4.2.1/blender --background --python scripts/generate_orchard.py
 
-# Or if Blender 4.2.1 is your default:
+# Or if Blender 4.2.x is your default:
 blender --background --python scripts/generate_orchard.py
 ```
 
