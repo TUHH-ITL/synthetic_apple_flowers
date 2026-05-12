@@ -18,7 +18,6 @@ from transformers import (
     Mask2FormerImageProcessor,
 )
 
-# Configuration
 CONFIG = {
     "model_dir": "training_output/final_model",
     "real_images_dir": "labelled_real_images",
@@ -37,13 +36,12 @@ def polygon_to_mask(segmentation, height, width):
     Handles polygon format, compressed RLE, and uncompressed RLE.
     """
     if isinstance(segmentation, list):
-        # Polygon format
         rles = mask_utils.frPyObjects(segmentation, height, width)
         rle = mask_utils.merge(rles)
         return mask_utils.decode(rle)
     if isinstance(segmentation, dict):
         if isinstance(segmentation["counts"], list):
-            # Uncompressed RLE - decode manually
+            # Uncompressed RLE: counts is a list of ints, not a compressed byte string.
             counts = segmentation["counts"]
             h, w = segmentation["size"]
             mask = np.zeros(h * w, dtype=np.uint8)
@@ -124,7 +122,6 @@ def run_inference_on_tile(model, processor, tile_image):
     with torch.no_grad():
         outputs = model(**inputs)
 
-    # Post-process
     results = processor.post_process_instance_segmentation(
         outputs,
         threshold=CONFIG["confidence_threshold"],
@@ -269,15 +266,13 @@ def visualize_tile_grid(
         tile_img = image.crop(tile_coords)
         tile_array = np.array(tile_img)
 
-        # Ground truth (left)
-        ax_gt = axes[row, col * 2]
+            ax_gt = axes[row, col * 2]
         ax_gt.imshow(tile_array)
         for mask in gts:
             ax_gt.contour(mask, levels=[0.5], colors=["lime"], linewidths=1.5)
         ax_gt.set_title(f"GT: {len(gts)}", fontsize=10)
         ax_gt.axis("off")
 
-        # Predictions (right)
         ax_pred = axes[row, col * 2 + 1]
         ax_pred.imshow(tile_array)
         for pred in preds:
@@ -290,7 +285,6 @@ def visualize_tile_grid(
         ax_pred.set_title(f"Pred: {len(preds)}", fontsize=10)
         ax_pred.axis("off")
 
-    # Hide unused axes
     for idx in range(n_tiles, rows * cols):
         row = idx // cols
         col = idx % cols
@@ -310,7 +304,6 @@ def visualize_full_image(
 
     fig, axes = plt.subplots(1, 2, figsize=(20, 12))
 
-    # Build combined GT mask (single array instead of one per annotation)
     gt_combined = np.zeros((height, width), dtype=np.uint8)
     total_gt = 0
     for tile_coords, gt_masks in zip(tiles, all_gt_masks):
@@ -328,7 +321,6 @@ def visualize_full_image(
     axes[0].axis("off")
     del gt_combined
 
-    # Build combined prediction mask
     pred_combined = np.zeros((height, width), dtype=np.uint8)
     total_pred = 0
     for tile_coords, preds in zip(tiles, all_predictions):
@@ -358,10 +350,8 @@ def main():
     output_dir = script_dir / CONFIG["output_dir"]
     output_dir.mkdir(exist_ok=True)
 
-    # Load model
     model, processor = load_model(model_dir)
 
-    # Load annotations
     annotations_path = (
         real_images_dir / "annotations" / "instances_default.json"
     )
@@ -371,7 +361,6 @@ def main():
     images = coco_data["images"]
     annotations = coco_data["annotations"]
 
-    # Build image_id to annotations mapping
     img_to_anns = {}
     for ann in annotations:
         img_id = ann["image_id"]
@@ -395,12 +384,10 @@ def main():
         print(f"\n{'=' * 60}")
         print(f"Image: {img_name}")
 
-        # Load image
         image = Image.open(img_path).convert("RGB")
         width, height = image.size
         print(f"  Size: {width}x{height}")
 
-        # Get full-image ground truth masks
         anns = img_to_anns.get(img_id, [])
         full_gt_masks = []
         for ann in anns:
@@ -409,7 +396,6 @@ def main():
                 full_gt_masks.append(mask)
         print(f"  Total ground truth flowers: {len(full_gt_masks)}")
 
-        # Generate tiles
         tiles = get_tiles(
             width,
             height,
@@ -418,7 +404,6 @@ def main():
         )
         print(f"  Number of tiles: {len(tiles)}")
 
-        # Process each tile
         tile_predictions = []
         tile_gt_masks = []
         tile_metrics = []
@@ -426,10 +411,8 @@ def main():
         for tile_idx, tile_coords in enumerate(tiles):
             x_start, y_start, x_end, y_end = tile_coords
 
-            # Crop image tile
             tile_image = image.crop(tile_coords)
 
-            # Crop ground truth masks to this tile
             gt_masks_in_tile = []
             for mask in full_gt_masks:
                 cropped = crop_mask_to_tile(
@@ -443,17 +426,13 @@ def main():
                 if cropped is not None:
                     gt_masks_in_tile.append(cropped)
 
-            # Run inference
             predictions = run_inference_on_tile(model, processor, tile_image)
-
-            # Compute metrics for this tile
             metrics = compute_tile_metrics(predictions, gt_masks_in_tile)
 
             tile_predictions.append(predictions)
             tile_gt_masks.append(gt_masks_in_tile)
             tile_metrics.append(metrics)
 
-        # Aggregate metrics for this image
         total_tp = sum(m["true_positives"] for m in tile_metrics)
         total_fp = sum(m["false_positives"] for m in tile_metrics)
         total_fn = sum(m["false_negatives"] for m in tile_metrics)
@@ -502,7 +481,6 @@ def main():
         print(f"    F1: {f1:.3f}")
         print(f"    Mean IoU: {mean_iou:.3f}")
 
-        # Visualize tiles
         tile_vis_path = output_dir / f"{Path(img_name).stem}_tiles.png"
         visualize_tile_grid(
             image,
@@ -514,7 +492,6 @@ def main():
         )
         print(f"  Saved: {tile_vis_path}")
 
-        # Visualize full image
         full_vis_path = output_dir / f"{Path(img_name).stem}_full.png"
         visualize_full_image(
             image,
@@ -529,7 +506,6 @@ def main():
         del tile_predictions, tile_gt_masks, full_gt_masks, image
         gc.collect()
 
-    # Overall aggregate metrics
     print("\n" + "=" * 60)
     print("OVERALL RESULTS")
     print("=" * 60)
@@ -574,7 +550,6 @@ def main():
     print(f"Overall F1: {overall_f1:.3f}")
     print(f"Mean IoU (matched): {mean_iou:.3f}")
 
-    # Save results
     results = {
         "config": {
             "tile_size": CONFIG["tile_size"],

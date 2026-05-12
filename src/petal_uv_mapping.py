@@ -1,22 +1,16 @@
-"""
-UV Mapping for Flower Petals
-
-Maps procedurally generated petal geometry to texture atlas with 5 petal variations
-"""
+"""UV mapping for flower petals using a texture atlas with 5 petal variations."""
 
 import random
 import bmesh
 
 
-# Texture dimensions
 TEXTURE_WIDTH = 1024
 TEXTURE_HEIGHT = 1024
 
-# Petal rectangle size
 PETAL_WIDTH = 190
 PETAL_HEIGHT = 240
 
-# Top-left corners of 5 petal variations (x, y in pixels)
+# Top-left corners of 5 petal variations (x, y in pixels).
 PETAL_POSITIONS = [
     (41, 388),
     (232, 388),
@@ -27,28 +21,24 @@ PETAL_POSITIONS = [
 
 
 def pixel_to_uv(x, y):
-    """
-    Convert pixel coordinates to UV coordinates (0.0-1.0)
+    """Convert pixel coordinates to UV coordinates.
 
-    Note: Image coordinates have (0,0) at top-left
-          UV coordinates have (0,0) at bottom-left
-          So we need to flip the Y axis
+    Image origin (0,0) is top-left; UV origin (0,0) is bottom-left, so Y is flipped.
 
     Args:
         x: X pixel coordinate
         y: Y pixel coordinate
 
     Returns:
-        (u, v): UV coordinates
+        (u, v): UV coordinates in [0, 1]
     """
     u = x / TEXTURE_WIDTH
-    v = 1.0 - (y / TEXTURE_HEIGHT)  # Flip Y axis
+    v = 1.0 - (y / TEXTURE_HEIGHT)
     return (u, v)
 
 
 def get_petal_uv_rect(petal_index):
-    """
-    Get UV rectangle for a specific petal variation
+    """Return the UV rectangle for a specific petal variation.
 
     Args:
         petal_index: Index of petal variation (0-4)
@@ -60,29 +50,20 @@ def get_petal_uv_rect(petal_index):
         raise ValueError(f"Petal index {petal_index} out of range (0-{len(PETAL_POSITIONS)-1})")
 
     x, y = PETAL_POSITIONS[petal_index]
-
-    # Convert corners to UV space
-    # Top-left corner
     u_min, v_max = pixel_to_uv(x, y)
-
-    # Bottom-right corner (add width/height)
-    # Note: Bottom of petal in texture is where it attaches to stem
     u_max, v_min = pixel_to_uv(x + PETAL_WIDTH, y + PETAL_HEIGHT)
 
     return (u_min, v_min, u_max, v_max)
 
 
 def apply_petal_uv_planar(mesh_obj, petal_index=None):
-    """
-    Apply planar UV mapping to a petal mesh object
+    """Apply planar UV mapping to a petal mesh object.
 
-    The petal is generated with:
+    The petal geometry has:
     - Base (attachment point) at Y=0
     - Tip at Y=length
     - Width along X axis
-    - Curvature along Z axis
-
-    We map this to a rectangular texture region using planar projection.
+    - Curvature along Z axis (ignored for UV mapping)
 
     Args:
         mesh_obj: Petal mesh object
@@ -91,31 +72,22 @@ def apply_petal_uv_planar(mesh_obj, petal_index=None):
     Returns:
         int: The petal index used
     """
-    # Randomly select petal variation if not specified
     if petal_index is None:
         petal_index = random.randint(0, len(PETAL_POSITIONS) - 1)
 
-    # Get UV rectangle for this petal
     u_min, v_min, u_max, v_max = get_petal_uv_rect(petal_index)
 
-    # Get mesh
     mesh = mesh_obj.data
 
-    # Create or get UV layer
     if not mesh.uv_layers:
-        uv_layer = mesh.uv_layers.new(name="UVMap")
-    else:
-        uv_layer = mesh.uv_layers.active
+        mesh.uv_layers.new(name="UVMap")
+    uv_layer = mesh.uv_layers.active
 
-    # Use BMesh for UV manipulation
     bm = bmesh.new()
     bm.from_mesh(mesh)
 
-    # Get UV layer in bmesh
     uv_layer_bm = bm.loops.layers.uv.verify()
 
-    # Calculate bounding box of petal geometry in XY plane
-    # (we ignore Z for UV mapping since it's just curvature)
     if len(bm.verts) == 0:
         bm.free()
         return petal_index
@@ -126,40 +98,30 @@ def apply_petal_uv_planar(mesh_obj, petal_index=None):
     x_min, x_max = min(x_coords), max(x_coords)
     y_min, y_max = min(y_coords), max(y_coords)
 
-    # Avoid division by zero
     x_range = x_max - x_min if x_max != x_min else 1.0
     y_range = y_max - y_min if y_max != y_min else 1.0
 
-    # Map each face's loops to UV coordinates
     for face in bm.faces:
         for loop in face.loops:
             vert = loop.vert
 
-            # Normalize vertex position to 0-1 range based on bounding box
-            # X: -width/2 to +width/2 -> 0 to 1
-            # Y: 0 (base) to length (tip) -> 0 to 1
             u_normalized = (vert.co.x - x_min) / x_range
             v_normalized = (vert.co.y - y_min) / y_range
 
-            # Map to texture rectangle
             u = u_min + u_normalized * (u_max - u_min)
             v = v_min + v_normalized * (v_max - v_min)
 
             loop[uv_layer_bm].uv = (u, v)
 
-    # Write bmesh back to mesh
     bm.to_mesh(mesh)
     bm.free()
-
-    # Update mesh
     mesh.update()
 
     return petal_index
 
 
 def apply_petal_uv_to_flower(flower_root_obj):
-    """
-    Apply UV mapping to all petals in a flower
+    """Apply UV mapping to all petals in a flower.
 
     Args:
         flower_root_obj: Root empty object of the flower
@@ -169,7 +131,6 @@ def apply_petal_uv_to_flower(flower_root_obj):
     """
     petal_count = 0
 
-    # Find all petal child objects
     for child in flower_root_obj.children:
         if child.type == "MESH" and "petal" in child.name.lower():
             apply_petal_uv_planar(child)
@@ -179,7 +140,7 @@ def apply_petal_uv_to_flower(flower_root_obj):
 
 
 def print_petal_uv_info():
-    """Print information about petal UV mapping"""
+    """Print petal UV mapping configuration."""
     print(f"\nPetal UV Mapping Configuration:")
     print(f"  Texture size: {TEXTURE_WIDTH}x{TEXTURE_HEIGHT}")
     print(f"  Petal size: {PETAL_WIDTH}x{PETAL_HEIGHT}")

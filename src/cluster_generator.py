@@ -1,17 +1,12 @@
-DEBUG = False
-
 import math
 import random
 
 import bpy
 from mathutils import Vector
 
-# Import the flower generator
 from .flower_generator import generate_flower_library
 
-# ============================================================================
-# ENHANCED LIBRARY MANAGEMENT
-# ============================================================================
+DEBUG = False
 
 
 class FlowerLibrary:
@@ -37,10 +32,8 @@ class FlowerLibrary:
         print("GENERATING FLOWER LIBRARY")
         print(f"{'=' * 60}")
 
-        # Use your existing function
         self.variants = generate_flower_library(num_variants=num_variants)
 
-        # Organize by stage for easy access
         for variant in self.variants:
             stage = variant["params"]["stage"]
             if stage in self.variants_by_stage:
@@ -53,7 +46,7 @@ class FlowerLibrary:
         return self.variants
 
     def get_random_variant(self, stage_preference=None):
-        """Get random variant, optionally filtered by stage
+        """Get random variant, optionally filtered by stage.
 
         Args:
             stage_preference: 'pink_bud', 'early_bloom', 'full_bloom', or None
@@ -63,48 +56,35 @@ class FlowerLibrary:
             if candidates:
                 return random.choice(candidates)
 
-        # Fallback to any variant
         return random.choice(self.variants)
 
     def get_king_bloom_variant(self, min_stage="pink_bud"):
-        """King blooms must be at least as developed as min_stage
+        """Return a variant at least as developed as min_stage.
 
-        Biology: King bloom opens first, so it's always >= other flowers in cluster
+        The king bloom opens first, so it is always >= other flowers in the cluster.
 
         Args:
             min_stage: Minimum development stage for king bloom
-
-        Returns:
-            Variant that is at least min_stage
         """
         stage_order = ["pink_bud", "early_bloom", "full_bloom"]
         min_stage_idx = stage_order.index(min_stage)
 
-        # King can be any stage >= min_stage
         valid_stages = stage_order[min_stage_idx:]
 
-        # Collect all variants from valid stages
         candidates = []
         for stage in valid_stages:
             candidates.extend(self.variants_by_stage.get(stage, []))
 
         if not candidates:
-            # Fallback to any variant
             return random.choice(self.variants)
 
         return random.choice(candidates)
 
 
-# ============================================================================
-# FLOWER CLUSTER CREATION (4-6 flowers with king bloom)
-# ============================================================================
-
-
 def get_pedicel_length(variant_data):
-    """Extract the actual pedicel (stem) length from a flower variant
+    """Extract the pedicel (stem) length from a flower variant.
 
-    The pedicel extends downward from z=0, so we get its length
-    from the bounding box Z extent
+    The pedicel extends downward from z=0, so length is read from the bounding box Z extent.
 
     Args:
         variant_data: Flower variant dict with 'parts' containing 'pedicel'
@@ -113,18 +93,14 @@ def get_pedicel_length(variant_data):
         Pedicel length in Blender units (mm)
     """
     pedicel = variant_data["parts"]["pedicel"]
-
-    # Get bounding box - pedicel extends from z=0 downward to z=-length
     bbox = pedicel.bound_box
     min_z = min(v[2] for v in bbox)
     max_z = max(v[2] for v in bbox)
-
-    # Length is the absolute Z extent
     return abs(max_z - min_z)
 
 
 def create_realistic_cluster(flower_library, base_position, cluster_size=5):
-    """Create realistic apple flower cluster
+    """Create a realistic apple flower cluster.
 
     Biology:
     - 4-6 flowers per cluster (typically 5)
@@ -145,89 +121,61 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
     """
     cluster = []
 
-    # 1. Determine stage distribution for secondary flowers
-    # Weighted toward earlier stages for realism
+    # Weighted toward earlier stages for realism.
     stage_weights = {"pink_bud": 0.50, "early_bloom": 0.45, "full_bloom": 0.05}
 
-    # Sample stages for all secondary flowers first
     secondary_stages = random.choices(
         list(stage_weights.keys()),
         weights=list(stage_weights.values()),
-        k=cluster_size - 1,  # -1 for king bloom
+        k=cluster_size - 1,
     )
 
-    # 2. King bloom must be at least as developed as most advanced secondary
     stage_order = ["pink_bud", "early_bloom", "full_bloom"]
     most_advanced_secondary = max(
         secondary_stages,
         key=lambda s: stage_order.index(s),
     )
 
-    # King bloom: at least as developed, possibly more
-    # 60% chance to be same stage, 40% chance to be more developed
+    # 60% chance king is same stage as most advanced secondary, 40% chance it's further along.
     if random.random() < 0.6:
         king_stage = most_advanced_secondary
     else:
-        # Pick from more developed stages
         king_stage_idx = stage_order.index(most_advanced_secondary)
         if king_stage_idx < len(stage_order) - 1:
             king_stage = random.choice(stage_order[king_stage_idx + 1 :])
         else:
             king_stage = most_advanced_secondary
 
-    # 3. Calculate cluster orientation: king bloom points AWAY from branch
     branch_direction = base_position["direction"].normalized()
 
-    # Find a perpendicular vector to the branch (points outward from branch)
-    # Start with a random tangent direction
     if abs(branch_direction.z) < 0.9:
-        # Branch is mostly horizontal, use Z-up as reference
         tangent = Vector((0, 0, 1)).cross(branch_direction).normalized()
     else:
-        # Branch is mostly vertical, use X-axis as reference
         tangent = Vector((1, 0, 0)).cross(branch_direction).normalized()
 
-    # Create a binormal (another perpendicular direction)
     binormal = branch_direction.cross(tangent).normalized()
 
-    # Random angle around the branch (0 to 360 degrees)
     theta = random.uniform(0, 2 * math.pi)
-
-    # Random tilt away from branch (30 to 70 degrees from branch direction)
-    # This ensures the flower points somewhat outward, not along the branch
     tilt_angle = random.uniform(math.radians(30), math.radians(70))
 
-    # Calculate king bloom direction in branch-local coordinates
-    # Component along branch direction (reduced by tilt)
     along_branch = math.cos(tilt_angle)
-    # Component perpendicular to branch (in the tangent-binormal plane)
     perp_magnitude = math.sin(tilt_angle)
 
-    # Rotate in the perpendicular plane by theta
     perp_x = perp_magnitude * math.cos(theta)
     perp_y = perp_magnitude * math.sin(theta)
 
-    # Combine to get final king bloom direction (points away from branch)
     king_bloom_direction = (
         branch_direction * along_branch + tangent * perp_x + binormal * perp_y
     ).normalized()
 
-    # 4. Create king bloom (central, 20% larger)
     king_variant = flower_library.get_random_variant(king_stage)
     king_pedicel_length = get_pedicel_length(king_variant)
-    king_scale = 1.2 * random.uniform(
-        0.95,
-        1.05,
-    )  # 20% larger + random variation
+    king_scale = 1.2 * random.uniform(0.95, 1.05)
 
-    # Stem bottom attachment point (where all stems meet)
     stem_attachment_point = base_position["position"].copy()
 
-    # IMPORTANT: Account for scale when positioning!
-    # The pedicel will be scaled, so use scaled_length for positioning
     scaled_king_pedicel_length = king_pedicel_length * king_scale
 
-    # King bloom receptacle position: offset from attachment in king_bloom_direction
     king_receptacle_position = stem_attachment_point + (
         king_bloom_direction * scaled_king_pedicel_length
     )
@@ -246,72 +194,38 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
         "scale": king_scale,
         "rotation_offset": Vector((0, 0, 0)),
         "stage": king_stage,
-        "stem_direction": -king_bloom_direction,  # Points from receptacle back to attachment
+        "stem_direction": -king_bloom_direction,
     }
     cluster.append(king_data)
 
-    # 5. Create secondary flowers (arranged around king)
-    # Strategy: Position flower heads in a dome around king (perpendicular to king bloom axis)
-    # then calculate stem directions to point back to the common attachment point
-
-    # Create a local coordinate system perpendicular to the king bloom's stem
-    # This ensures secondary flowers are arranged symmetrically around the king bloom
-    # regardless of its orientation
-
-    # Find two perpendicular vectors to king_bloom_direction (tangent and binormal)
     if abs(king_bloom_direction.z) < 0.9:
-        # King bloom is not pointing straight up/down
-        local_tangent = (
-            Vector((0, 0, 1)).cross(king_bloom_direction).normalized()
-        )
+        local_tangent = Vector((0, 0, 1)).cross(king_bloom_direction).normalized()
     else:
-        # King bloom is nearly vertical, use X-axis as reference
-        local_tangent = (
-            Vector((1, 0, 0)).cross(king_bloom_direction).normalized()
-        )
+        local_tangent = Vector((1, 0, 0)).cross(king_bloom_direction).normalized()
 
     local_binormal = king_bloom_direction.cross(local_tangent).normalized()
 
-    cluster_radius = (
-        30.0  # 30mm = 3cm spacing at flower head level (1 BU = 1mm)
-    )
+    cluster_radius = 30.0  # 30mm = 3cm spacing at flower head level (1 BU = 1mm)
 
     for i, stage in enumerate(secondary_stages):
-        # Arrange in circle around king at flower head level
         angle = (i / (cluster_size - 1)) * 2 * math.pi
-        angle += random.uniform(-0.2, 0.2)  # Slight irregularity
+        angle += random.uniform(-0.2, 0.2)
 
-        # Get the variant and its pedicel length
         secondary_variant = flower_library.get_random_variant(stage)
         secondary_pedicel_length = get_pedicel_length(secondary_variant)
 
-        # Calculate final scale (including random variation)
-        # This must be done HERE so we can position correctly
-        secondary_scale = 1.0 * random.uniform(0.95, 1.05)  # ±5% variation
-        scaled_secondary_pedicel_length = (
-            secondary_pedicel_length * secondary_scale
-        )
+        secondary_scale = 1.0 * random.uniform(0.95, 1.05)
+        scaled_secondary_pedicel_length = secondary_pedicel_length * secondary_scale
 
-        # STEP 1: Determine where we WANT the flower head to be (target position)
-        # Position in a dome around the king bloom's receptacle
-
-        # ASYMMETRY: Random radial distance (not all flowers at exact same radius)
-        radial_variation = random.uniform(
-            0.85,
-            1.15,
-        )  # ±15% variation in distance
+        radial_variation = random.uniform(0.85, 1.15)
         radius = cluster_radius * radial_variation
 
-        # Position in the plane perpendicular to king bloom using local coordinates
         perp_offset = local_tangent * (
             radius * math.cos(angle)
         ) + local_binormal * (radius * math.sin(angle))
 
-        # ASYMMETRY: Random offset along king bloom axis (creates dome, not flat circle)
-        # Slightly lower than king (5-10mm), but with variation
         axial_offset = king_bloom_direction * random.uniform(-10.0, -5.0)
 
-        # ASYMMETRY: Random 3D jitter for imperfection
         jitter = Vector(
             (
                 random.uniform(-3.0, 3.0),
@@ -320,26 +234,17 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
             ),
         )
 
-        # Target position for the flower head (where we want it visually)
         target_head_position = (
             king_receptacle_position + perp_offset + axial_offset + jitter
         )
 
-        # STEP 2: Calculate direction from attachment point to target head position
-        # This is the direction the stem should extend
-        direction_from_attachment = (
-            target_head_position - stem_attachment_point
-        )
+        direction_from_attachment = target_head_position - stem_attachment_point
         stem_direction_normalized = direction_from_attachment.normalized()
 
-        # STEP 3: Position receptacle so stem bottom is EXACTLY at attachment point
-        # The receptacle should be at: attachment_point + (stem_direction * SCALED_pedicel_length)
-        # This ensures when the pedicel extends downward by its scaled length, it reaches attachment
         receptacle_position = stem_attachment_point + (
             stem_direction_normalized * scaled_secondary_pedicel_length
         )
 
-        # Stem direction points from receptacle DOWN to attachment (for flower orientation)
         stem_direction = -stem_direction_normalized
 
         if DEBUG:
@@ -351,29 +256,18 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
             "position": receptacle_position,
             "variant": secondary_variant,
             "is_king_bloom": False,
-            "scale": secondary_scale,  # Use the calculated scale (not 1.0!)
-            "rotation_offset": Vector(
-                (
-                    0.0,  # No X rotation - would tilt stem away from attachment
-                    0.0,  # No Y rotation - would tilt stem away from attachment
-                    angle,  # Z rotation around stem axis is fine
-                ),
-            ),
+            "scale": secondary_scale,
+            "rotation_offset": Vector((0.0, 0.0, angle)),
             "stage": stage,
-            "stem_direction": stem_direction,  # Points from receptacle toward attachment (downward)
+            "stem_direction": stem_direction,
         }
         cluster.append(secondary_data)
 
     return cluster
 
 
-# ============================================================================
-# FLOWER INSTANCING
-# ============================================================================
-
-
 def create_flower_instance(variant_data, position_data, parent_tree=None):
-    """Instance flower at a position.
+    """Instance a flower at a position.
 
     Args:
         variant_data: Flower variant from library
@@ -383,88 +277,50 @@ def create_flower_instance(variant_data, position_data, parent_tree=None):
     Returns:
         Instanced flower root object
     """
-    # Get the root empty from your flower structure
     original_root = variant_data["root"]
 
-    # Duplicate the root (and all children)
     flower_instance = original_root.copy()
 
-    # CRITICAL: Clear the parent from the copy!
-    # The original template flower may have a parent, and copy() preserves it
-    # This was causing the flower's world position to be offset
+    # The original template flower may have a parent; copy() preserves it, which
+    # would offset the world position. Clear it explicitly.
     flower_instance.parent = None
 
-    # Deep copy all children with unique mesh data for shape diversity
     for child in original_root.children:
         child_copy = child.copy()
-        # Make mesh data unique for shape diversity (not shared)
         if child.type == "MESH" and child.data:
             child_copy.data = child.data.copy()
         else:
-            child_copy.data = child.data  # Non-mesh data can be shared
+            child_copy.data = child.data
         bpy.context.collection.objects.link(child_copy)
         child_copy.parent = flower_instance
 
     bpy.context.collection.objects.link(flower_instance)
     flower_instance.hide_set(False)
 
-    # Position
     flower_instance.location = position_data["position"]
 
-    # Rotation - align stem with its direction
-    # The flower model has pedicel extending in -Z direction from the receptacle (origin)
-    # We need to rotate it so the pedicel points in the correct direction
+    # The flower model has its pedicel extending in -Z from the receptacle (origin).
+    # Rotate so the pedicel points in the correct stem direction.
     if "stem_direction" in position_data:
         stem_dir = position_data["stem_direction"]
-        # Create rotation from default -Z direction to desired stem direction
-        # Default direction is (0, 0, -1), we want to rotate to stem_dir
         default_down = Vector((0, 0, -1))
         rotation_quat = default_down.rotation_difference(stem_dir)
         flower_instance.rotation_euler = rotation_quat.to_euler()
     elif "direction" in position_data:
         direction = position_data["direction"]
-        # Rotate so stem points along the branch direction
         default_down = Vector((0, 0, -1))
         rotation_quat = default_down.rotation_difference(direction)
         flower_instance.rotation_euler = rotation_quat.to_euler()
 
-    # DISABLED: This rotation was breaking stem alignment
-    # The rotation around global Z-axis changes the stem direction
-    # causing stem bottoms to not meet at the attachment point
-    # TODO: Implement proper rotation around the stem axis (local Z) if needed
-
-    # # ONLY rotate around Z-axis (stem axis) for variation
-    # # X/Y rotation would tilt the stem away from the attachment point
-    # # Extract Z component from rotation_offset if present
-    # z_rotation = 0.0
-    # if "rotation_offset" in position_data:
-    #     z_rotation = position_data["rotation_offset"][2]  # Only use Z component
-    #
-    # # Add random Z rotation for natural variation
-    # z_rotation += random.uniform(0, 2 * math.pi)
-    #
-    # # Apply Z-axis rotation only (around the stem)
-    # flower_instance.rotation_euler.rotate(Euler((0, 0, z_rotation)))
-
-    # Scale - use the pre-calculated scale from position_data
-    # NOTE: Random variation is already included in position_data["scale"]
-    # from create_realistic_cluster, so don't add more variation here!
     scale = position_data.get("scale", 1.0)
     flower_instance.scale = (scale, scale, scale)
 
-    # Parent to tree
     if parent_tree:
         flower_instance.parent = parent_tree
 
-    # Force Blender to update the scene graph AFTER all transformations are applied
     bpy.context.view_layer.update()
 
     return flower_instance
-
-
-# ============================================================================
-# COMPLETE WORKFLOW INTEGRATION
-# ============================================================================
 
 
 def place_flowers_on_tree(
@@ -473,7 +329,7 @@ def place_flowers_on_tree(
     target_clusters=15,
     cluster_size_range=(4, 6),
 ):
-    """Place flower clusters on tree.
+    """Place flower clusters on a tree.
 
     Args:
         tree_obj: Tree mesh object (from Sapling or custom)
@@ -488,7 +344,6 @@ def place_flowers_on_tree(
     print("PLACING FLOWERS ON TREE")
     print(f"{'=' * 60}")
 
-    # Step 1: Analyze tree to get branch positions
     from .branch_placement import (
         analyze_tree_branches,
         sample_positions_along_branches,
@@ -496,34 +351,27 @@ def place_flowers_on_tree(
 
     branches = analyze_tree_branches(tree_obj)
 
-    # Sample positions for flower clusters (not individual flowers!)
     base_positions = sample_positions_along_branches(
         branches,
-        num_positions=target_clusters,  # Number of CLUSTERS
-        distribution="endpoint_biased",  # Apple flowers favor branch tips
+        num_positions=target_clusters,
+        distribution="endpoint_biased",
     )
 
     print(f"Found {len(base_positions)} cluster positions")
 
-    # Step 2: Create clusters at each position
     all_flowers = []
     total_flowers = 0
 
     for cluster_idx, base_pos in enumerate(base_positions):
-        # Determine cluster size (typically 5)
-        cluster_size = random.choices(
-            [4, 5, 6],
-            weights=[0.2, 0.6, 0.2],  # Favor 5 flowers
-        )[0]
+        sizes = list(range(cluster_size_range[0], cluster_size_range[1] + 1))
+        cluster_size = random.choice(sizes)
 
-        # Create cluster
         cluster_flowers = create_realistic_cluster(
             flower_library,
             base_pos,
             cluster_size,
         )
 
-        # Instance each flower in cluster
         for flower_data in cluster_flowers:
             flower_instance = create_flower_instance(
                 flower_data["variant"],
@@ -545,11 +393,6 @@ def place_flowers_on_tree(
     return all_flowers
 
 
-# ============================================================================
-# BATCH GENERATION WORKFLOW
-# ============================================================================
-
-
 def generate_training_dataset(
     num_trees=10,
     flowers_per_tree=60,
@@ -561,7 +404,6 @@ def generate_training_dataset(
     print(f"GENERATING TRAINING DATASET: {num_trees} TREES")
     print(f"{'=' * 60}")
 
-    # STEP 1: Initialize flower library (ONCE!)
     print("\n[1/4] Generating flower library...")
     flower_library = FlowerLibrary()
     flower_library.generate(num_variants=50)
@@ -569,11 +411,9 @@ def generate_training_dataset(
     os.makedirs(output_folder, exist_ok=True)
     all_trees = []
 
-    # STEP 2: Generate each tree
     for tree_id in range(num_trees):
         print(f"\n[2/4] Generating tree {tree_id + 1}/{num_trees}...")
 
-        # Generate tree structure (using Sapling or your method)
         bpy.ops.curve.tree_add(
             bevel=True,
             prune=False,
@@ -588,13 +428,11 @@ def generate_training_dataset(
         tree_obj = bpy.context.active_object
         tree_obj.name = f"AppleTree_{tree_id:03d}"
 
-        # Convert to mesh
         bpy.ops.object.convert(target="MESH")
 
-        # STEP 3: Place flowers
         print(f"[3/4] Placing flowers on tree {tree_id + 1}...")
 
-        target_clusters = flowers_per_tree // 5  # ~5 flowers per cluster
+        target_clusters = flowers_per_tree // 5
 
         flowers = place_flowers_on_tree(
             tree_obj,
@@ -603,20 +441,16 @@ def generate_training_dataset(
             cluster_size_range=(4, 6),
         )
 
-        # STEP 4: Export
         print(f"[4/4] Exporting tree {tree_id + 1}...")
 
-        # Select tree and flowers
         bpy.ops.object.select_all(action="DESELECT")
         tree_obj.select_set(True)
         for flower in flowers:
             flower.select_set(True)
 
-        # Export
         output_path = os.path.join(output_folder, f"tree_{tree_id:03d}.blend")
         bpy.ops.wm.save_as_mainfile(filepath=output_path, copy=True)
 
-        # Export annotations (positions, bounding boxes)
         export_flower_annotations(
             tree_obj,
             flowers,
@@ -638,9 +472,7 @@ def generate_training_dataset(
 
 
 def export_flower_annotations(tree_obj, flowers, output_path):
-    """Export flower positions and metadata for training
-    Format compatible with Detectron2/COCO
-    """
+    """Export flower positions and metadata in Detectron2/COCO-compatible format."""
     import json
 
     annotations = {
@@ -652,7 +484,6 @@ def export_flower_annotations(tree_obj, flowers, output_path):
     for i, flower in enumerate(flowers):
         world_pos = flower.matrix_world.translation
 
-        # Get bounding box in world space
         bbox_corners = [
             flower.matrix_world @ Vector(corner) for corner in flower.bound_box
         ]
@@ -664,7 +495,6 @@ def export_flower_annotations(tree_obj, flowers, output_path):
         min_z = min(c.z for c in bbox_corners)
         max_z = max(c.z for c in bbox_corners)
 
-        # Determine flower stage from name/properties
         is_king = "K" in flower.name
 
         annotations["flowers"].append(
@@ -697,33 +527,17 @@ def export_flower_annotations(tree_obj, flowers, output_path):
     print(f"  Saved annotations: {output_path}")
 
 
-# ============================================================================
-# USAGE EXAMPLE
-# ============================================================================
-
-
 def example_usage():
-    """Example: Generate 3 trees for testing"""
-    # Option 1: Quick test - single tree
-    print("Option 1: Single tree test")
+    """Generate a single test tree."""
     library = FlowerLibrary()
     library.generate(num_variants=30)
 
-    # Generate one tree
     bpy.ops.curve.tree_add(scale=2.0, seed=42)
     bpy.ops.object.convert(target="MESH")
     tree = bpy.context.active_object
 
     flowers = place_flowers_on_tree(tree, library, target_clusters=12)
     print(f"Test complete: {len(flowers)} flowers placed")
-
-    # Option 2: Batch generation for dataset
-    # Uncomment to run:
-    # trees = generate_training_dataset(
-    #     num_trees=10,
-    #     flowers_per_tree=60,
-    #     output_folder='./oskar_training_data'
-    # )
 
 
 if __name__ == "__main__":

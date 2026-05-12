@@ -20,7 +20,6 @@ from transformers import (
     TrainingArguments,
 )
 
-# Configuration
 CONFIG = {
     "dataset_dir": "dataset_blenderproc",
     "output_dir": "training_output",
@@ -32,7 +31,6 @@ CONFIG = {
     "image_size": 640,
     "num_workers": 4,
     "seed": 42,
-    # Data augmentation strength (important for small datasets)
     "augmentation": {
         "horizontal_flip_p": 0.5,
         "vertical_flip_p": 0.5,
@@ -48,14 +46,12 @@ CONFIG = {
 def polygon_to_mask(segmentation, height, width):
     """Convert COCO segmentation to binary mask."""
     if isinstance(segmentation, list):
-        # Polygon format
         rles = mask_utils.frPyObjects(segmentation, height, width)
         rle = mask_utils.merge(rles)
         mask = mask_utils.decode(rle)
     elif isinstance(segmentation, dict):
-        # RLE format - need to handle uncompressed counts (list of ints)
         if isinstance(segmentation["counts"], list):
-            # Uncompressed RLE - decode manually
+            # Uncompressed RLE: counts is a list of ints, not a compressed byte string.
             counts = segmentation["counts"]
             h, w = segmentation["size"]
             mask = np.zeros(h * w, dtype=np.uint8)
@@ -67,7 +63,6 @@ def polygon_to_mask(segmentation, height, width):
                 val = 1 - val
             mask = mask.reshape((h, w), order="F")
         else:
-            # Compressed RLE
             mask = mask_utils.decode(segmentation)
     else:
         raise ValueError(f"Unknown segmentation format: {type(segmentation)}")
@@ -84,7 +79,6 @@ class FlowerSegmentationDataset(Dataset):
         self.transform = transform
         self.split = split
 
-        # Load COCO annotations
         annotations_path = self.dataset_dir / "coco_annotations.json"
         with open(annotations_path) as f:
             self.coco_data = json.load(f)
@@ -93,7 +87,6 @@ class FlowerSegmentationDataset(Dataset):
         self.annotations = self.coco_data["annotations"]
         self.categories = self.coco_data["categories"]
 
-        # Build lookup dictionaries
         self.img_to_anns = {}
         for ann in self.annotations:
             img_id = ann["image_id"]
@@ -101,7 +94,7 @@ class FlowerSegmentationDataset(Dataset):
                 self.img_to_anns[img_id] = []
             self.img_to_anns[img_id].append(ann)
 
-        # Category mapping (COCO category_id -> contiguous id starting from 0)
+        # COCO category_id -> contiguous index starting from 0.
         self.cat_id_to_label = {
             cat["id"]: idx for idx, cat in enumerate(self.categories)
         }
@@ -115,30 +108,25 @@ class FlowerSegmentationDataset(Dataset):
         return len(self.images)
 
     def __getitem__(self, idx):
-        # Load image info
         img_info = self.images[idx]
         img_id = img_info["id"]
         img_path = self.dataset_dir / img_info["file_name"]
 
-        # Load image
         image = Image.open(img_path).convert("RGB")
         image = np.array(image)
         height, width = image.shape[:2]
 
-        # Get annotations for this image
         anns = self.img_to_anns.get(img_id, [])
 
-        # Create instance masks and labels
         masks = []
         labels = []
 
         for ann in anns:
             mask = polygon_to_mask(ann["segmentation"], height, width)
-            if mask.sum() > 0:  # Only include non-empty masks
+            if mask.sum() > 0:
                 masks.append(mask)
                 labels.append(self.cat_id_to_label[ann["category_id"]])
 
-        # Stack masks or create empty array
         if masks:
             instance_masks = np.stack(masks, axis=0)
             class_labels = np.array(labels)
@@ -146,7 +134,6 @@ class FlowerSegmentationDataset(Dataset):
             instance_masks = np.zeros((0, height, width), dtype=np.uint8)
             class_labels = np.array([], dtype=np.int64)
 
-        # Apply augmentations
         if self.transform is not None:
             transformed = self.transform(
                 image=image,
@@ -158,21 +145,17 @@ class FlowerSegmentationDataset(Dataset):
             if len(instance_masks) > 0:
                 instance_masks = np.stack(transformed["masks"], axis=0)
 
-        # Convert to PIL for processor
         image_pil = Image.fromarray(image)
 
-        # Process image only (no segmentation map)
+        # Process image only — segmentation map not passed; masks are set manually below.
         inputs = self.processor(
             images=image_pil,
             return_tensors="pt",
         )
 
-        # Remove batch dimension from pixel_values
-        inputs = {k: v.squeeze(0) for k, v in inputs.items()}
+        inputs = {k: v.squeeze(0) for k, v in inputs.items()}  # remove batch dim
 
-        # Add mask and class labels directly
         if len(instance_masks) > 0:
-            # Resize masks to match processor output size
             target_size = inputs["pixel_values"].shape[-2:]  # (H, W)
             resized_masks = []
             for mask in instance_masks:
@@ -238,8 +221,7 @@ def collate_fn(batch):
         else None
     )
 
-    # Handle variable number of instances per image
-    class_labels = [item["class_labels"] for item in batch]
+    class_labels = [item["class_labels"] for item in batch]  # variable length per image
     mask_labels = [item["mask_labels"] for item in batch]
 
     result = {
@@ -255,21 +237,16 @@ def collate_fn(batch):
 
 
 def compute_metrics(eval_pred):
-    """Compute evaluation metrics."""
-    # For now, just return the loss (Mask2Former computes its own loss internally)
-    # More sophisticated metrics would require running inference and comparing masks
+    """Return empty metrics dict; Mask2Former reports its own internal loss."""
     return {}
 
 
 def main():
-    # Use single GPU to avoid DataParallel issues with small batches
-    os.environ["CUDA_VISIBLE_DEVICES"] = "0"
+    os.environ["CUDA_VISIBLE_DEVICES"] = "0"  # avoid DataParallel issues with small batches
 
-    # Set seed for reproducibility
     torch.manual_seed(CONFIG["seed"])
     np.random.seed(CONFIG["seed"])
 
-    # Setup paths
     script_dir = Path(__file__).parent.parent
     dataset_dir = script_dir / CONFIG["dataset_dir"]
     output_dir = script_dir / CONFIG["output_dir"]
@@ -278,7 +255,6 @@ def main():
     print(f"Dataset directory: {dataset_dir}")
     print(f"Output directory: {output_dir}")
 
-    # Initialize processor and model
     print(f"\nLoading model: {CONFIG['model_name']}")
     processor = Mask2FormerImageProcessor.from_pretrained(
         CONFIG["model_name"],
@@ -286,25 +262,21 @@ def main():
         do_resize=True,
     )
 
-    # Load pretrained model
     model = Mask2FormerForUniversalSegmentation.from_pretrained(
         CONFIG["model_name"],
-        num_labels=1,  # Single class: flower
+        num_labels=1,  # single class: flower
         ignore_mismatched_sizes=True,
     )
 
-    # Create datasets
     train_transform = get_augmentation_pipeline(CONFIG)
 
-    # Create full dataset, then split
     full_dataset = FlowerSegmentationDataset(
         dataset_dir=dataset_dir,
         processor=processor,
-        transform=None,  # Will set per-split below
+        transform=None,
         split="train",
     )
 
-    # Split into train (90%) and val (10%)
     from torch.utils.data import random_split
 
     train_size = int(0.9 * len(full_dataset))
@@ -315,32 +287,13 @@ def main():
         generator=torch.Generator().manual_seed(CONFIG["seed"]),
     )
 
-    # Wrap subsets to apply augmentation only to training
-    class AugmentedSubset(torch.utils.data.Dataset):
-        def __init__(self, subset, transform):
-            self.subset = subset
-            self.transform = transform
-            # Copy dataset attributes for compatibility
-            self.dataset = subset.dataset
-
-        def __len__(self):
-            return len(self.subset)
-
-        def __getitem__(self, idx):
-            item = self.subset[idx]
-            # Augmentation is already handled in the base dataset
-            return item
-
-    # For training, re-create with augmentation
     train_dataset = FlowerSegmentationDataset(
         dataset_dir=dataset_dir,
         processor=processor,
         transform=train_transform,
         split="train",
     )
-    # Filter to only train indices
-    train_indices = train_subset.indices
-    train_dataset.images = [train_dataset.images[i] for i in train_indices]
+    train_dataset.images = [train_dataset.images[i] for i in train_subset.indices]
 
     val_dataset = FlowerSegmentationDataset(
         dataset_dir=dataset_dir,
@@ -348,14 +301,11 @@ def main():
         transform=None,
         split="val",
     )
-    # Filter to only val indices
-    val_indices = val_subset.indices
-    val_dataset.images = [val_dataset.images[i] for i in val_indices]
+    val_dataset.images = [val_dataset.images[i] for i in val_subset.indices]
 
     print(f"\nTrain dataset size: {len(train_dataset)}")
     print(f"Val dataset size: {len(val_dataset)}")
 
-    # Training arguments
     training_args = TrainingArguments(
         output_dir=str(output_dir),
         num_train_epochs=CONFIG["num_epochs"],
@@ -377,7 +327,6 @@ def main():
         seed=CONFIG["seed"],
     )
 
-    # Initialize trainer
     trainer = Trainer(
         model=model,
         args=training_args,
@@ -387,11 +336,9 @@ def main():
         compute_metrics=compute_metrics,
     )
 
-    # Train
     print("\nStarting training...")
     trainer.train()
 
-    # Save final model
     final_model_dir = output_dir / "final_model"
     trainer.save_model(str(final_model_dir))
     processor.save_pretrained(str(final_model_dir))

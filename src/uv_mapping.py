@@ -1,23 +1,18 @@
-"""
-UV Mapping for Apple Tree Leaves
-
-Maps leaf faces to specific rectangles in the 4K texture atlas
-"""
+"""UV mapping for apple tree leaves using a 4K texture atlas."""
 
 import random
-import bpy
+
 import bmesh
+import bpy
 
 
-# Texture dimensions
 TEXTURE_WIDTH = 4096
 TEXTURE_HEIGHT = 4096
 
-# Leaf rectangle size (default width - individual widths vary slightly)
-LEAF_WIDTH = 520
+LEAF_WIDTH = 520  # Default width; individual widths vary (see LEAF_WIDTHS)
 
-# Top-left corners of 25 leaf variations (x, y in pixels)
-# These positions are ADJUSTED to the actual content bounds (cropped to remove transparency)
+# Top-left corners of 25 leaf variations (x, y in pixels),
+# cropped to actual content bounds to remove transparent padding.
 LEAF_POSITIONS = [
     (355, 254),
     (1111, 214),
@@ -46,36 +41,14 @@ LEAF_POSITIONS = [
     (3428, 3431),
 ]
 
-# Height of each leaf variation (cropped to actual content)
 LEAF_HEIGHTS = [
-    510,  # Leaf 0
-    642,  # Leaf 1
-    734,  # Leaf 2
-    591,  # Leaf 3
-    486,  # Leaf 4
-    592,  # Leaf 5
-    604,  # Leaf 6
-    541,  # Leaf 7
-    554,  # Leaf 8
-    425,  # Leaf 9
-    558,  # Leaf 10
-    605,  # Leaf 11
-    635,  # Leaf 12
-    554,  # Leaf 13
-    400,  # Leaf 14
-    431,  # Leaf 15
-    380,  # Leaf 16
-    411,  # Leaf 17
-    424,  # Leaf 18
-    660,  # Leaf 19
-    433,  # Leaf 20
-    459,  # Leaf 21
-    313,  # Leaf 22
-    402,  # Leaf 23
-    561,  # Leaf 24
+    510, 642, 734, 591, 486,
+    592, 604, 541, 554, 425,
+    558, 605, 635, 554, 400,
+    431, 380, 411, 424, 660,
+    433, 459, 313, 402, 561,
 ]
 
-# Width of each leaf variation (for future use if needed)
 LEAF_WIDTHS = [
     337, 412, 446, 437, 390, 372, 343, 379, 318, 279,
     327, 316, 315, 286, 328, 291, 295, 296, 270, 141,
@@ -84,30 +57,26 @@ LEAF_WIDTHS = [
 
 
 def pixel_to_uv(x, y):
-    """
-    Convert pixel coordinates to UV coordinates (0.0-1.0)
+    """Convert pixel coordinates to UV coordinates.
 
-    Note: Image coordinates have (0,0) at top-left
-          UV coordinates have (0,0) at bottom-left
-          So we need to flip the Y axis
+    Image origin (0,0) is top-left; UV origin (0,0) is bottom-left, so Y is flipped.
 
     Args:
         x: X pixel coordinate
         y: Y pixel coordinate
 
     Returns:
-        (u, v): UV coordinates
+        (u, v): UV coordinates in [0, 1]
     """
     u = x / TEXTURE_WIDTH
-    v = 1.0 - (y / TEXTURE_HEIGHT)  # Flip Y axis
+    v = 1.0 - (y / TEXTURE_HEIGHT)
     return (u, v)
 
 
 def get_leaf_uv_rect(leaf_index):
-    """
-    Get UV rectangle for a specific leaf variation
+    """Return the UV rectangle for a specific leaf variation.
 
-    Uses the actual content bounds (cropped to visible pixels) for each leaf
+    Uses the actual content bounds (cropped to visible pixels) for each leaf.
 
     Args:
         leaf_index: Index of leaf variation (0-24)
@@ -122,22 +91,16 @@ def get_leaf_uv_rect(leaf_index):
     width = LEAF_WIDTHS[leaf_index]
     height = LEAF_HEIGHTS[leaf_index]
 
-    # Convert corners to UV space
-    # Top-left corner
     u_min, v_max = pixel_to_uv(x, y)
-
-    # Bottom-right corner (add width/height)
     u_max, v_min = pixel_to_uv(x + width, y + height)
 
     return (u_min, v_min, u_max, v_max)
 
 
 def apply_leaf_uv_mapping(tree_obj, material_slot_index=1):
-    """
-    Apply UV mapping to leaf faces in the tree mesh
+    """Apply UV mapping to leaf faces in the tree mesh.
 
-    Each leaf face will be randomly assigned one of the 25 leaf variations
-    from the texture atlas.
+    Each leaf face is randomly assigned one of 25 leaf variations from the texture atlas.
 
     Args:
         tree_obj: Tree mesh object
@@ -148,73 +111,50 @@ def apply_leaf_uv_mapping(tree_obj, material_slot_index=1):
     """
     print(f"\n[Applying UV Mapping to Leaves]")
 
-    # Make sure we're in object mode
     if bpy.context.object and bpy.context.object.mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')
 
-    # Get the mesh
     mesh = tree_obj.data
 
-    # Create or get UV layer
     if not mesh.uv_layers:
         uv_layer = mesh.uv_layers.new(name="UVMap")
     else:
         uv_layer = mesh.uv_layers.active
 
-    # Use BMesh for easier face/vertex manipulation
     bm = bmesh.new()
     bm.from_mesh(mesh)
 
-    # Get UV layer in bmesh
     uv_layer_bm = bm.loops.layers.uv.verify()
 
-    # Count leaf faces
     leaf_face_count = 0
 
-    # Process each face
     for face in bm.faces:
-        # Check if this face uses the leaf material slot
-        if face.material_index == material_slot_index:
-            # Randomly select a leaf variation
-            leaf_index = random.randint(0, len(LEAF_POSITIONS) - 1)
-            u_min, v_min, u_max, v_max = get_leaf_uv_rect(leaf_index)
+        if face.material_index != material_slot_index:
+            continue
 
-            # Get face loops (vertices in order around the face)
-            # For a quad face, we'll map:
-            #   loop[0] -> bottom-left  (u_min, v_min)
-            #   loop[1] -> bottom-right (u_max, v_min)
-            #   loop[2] -> top-right    (u_max, v_max)
-            #   loop[3] -> top-left     (u_min, v_max)
+        leaf_index = random.randint(0, len(LEAF_POSITIONS) - 1)
+        u_min, v_min, u_max, v_max = get_leaf_uv_rect(leaf_index)
 
-            if len(face.loops) == 4:
-                # Quad face (typical for leaves)
-                # Rotate 270 degrees (or -90 degrees) to align stem-to-tip with texture bottom-to-top
-                # This maps: loop 0->bottom-left, loop 1->top-left, loop 2->top-right, loop 3->bottom-right
-                face.loops[0][uv_layer_bm].uv = (u_min, v_min)
-                face.loops[1][uv_layer_bm].uv = (u_min, v_max)
-                face.loops[2][uv_layer_bm].uv = (u_max, v_max)
-                face.loops[3][uv_layer_bm].uv = (u_max, v_min)
-            elif len(face.loops) == 3:
-                # Triangle face
-                face.loops[0][uv_layer_bm].uv = (u_min, v_min)
-                face.loops[1][uv_layer_bm].uv = (u_min, v_max)
-                face.loops[2][uv_layer_bm].uv = (u_max, (v_min + v_max) / 2)
-            else:
-                # N-gon - use simple mapping
-                for i, loop in enumerate(face.loops):
-                    # Distribute vertices around the rectangle
-                    t = i / len(face.loops)
-                    u = u_min + (u_max - u_min) * (i % 2)
-                    v = v_min + (v_max - v_min) * (1 if i >= len(face.loops) / 2 else 0)
-                    loop[uv_layer_bm].uv = (u, v)
+        if len(face.loops) == 4:
+            # Rotate 270° to align stem-to-tip with texture bottom-to-top.
+            face.loops[0][uv_layer_bm].uv = (u_min, v_min)
+            face.loops[1][uv_layer_bm].uv = (u_min, v_max)
+            face.loops[2][uv_layer_bm].uv = (u_max, v_max)
+            face.loops[3][uv_layer_bm].uv = (u_max, v_min)
+        elif len(face.loops) == 3:
+            face.loops[0][uv_layer_bm].uv = (u_min, v_min)
+            face.loops[1][uv_layer_bm].uv = (u_min, v_max)
+            face.loops[2][uv_layer_bm].uv = (u_max, (v_min + v_max) / 2)
+        else:
+            for i, loop in enumerate(face.loops):
+                u = u_min + (u_max - u_min) * (i % 2)
+                v = v_min + (v_max - v_min) * (1 if i >= len(face.loops) / 2 else 0)
+                loop[uv_layer_bm].uv = (u, v)
 
-            leaf_face_count += 1
+        leaf_face_count += 1
 
-    # Write bmesh back to mesh
     bm.to_mesh(mesh)
     bm.free()
-
-    # Update mesh
     mesh.update()
 
     print(f"  ✓ Mapped {leaf_face_count} leaf faces to {len(LEAF_POSITIONS)} texture variations")
@@ -224,9 +164,7 @@ def apply_leaf_uv_mapping(tree_obj, material_slot_index=1):
 
 
 def print_uv_mapping_info():
-    """
-    Print information about the UV mapping setup
-    """
+    """Print leaf UV mapping configuration."""
     print("\nLeaf UV Mapping Configuration:")
     print(f"  Texture size: {TEXTURE_WIDTH}x{TEXTURE_HEIGHT}")
     print(f"  Leaf sizes: {min(LEAF_WIDTHS)}x{min(LEAF_HEIGHTS)} to {max(LEAF_WIDTHS)}x{max(LEAF_HEIGHTS)} (variable)")

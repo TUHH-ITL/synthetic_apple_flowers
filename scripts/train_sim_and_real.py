@@ -24,7 +24,6 @@ from transformers import (
     TrainingArguments,
 )
 
-# Configuration
 CONFIG = {
     "synthetic_dataset_dir": "dataset_blenderproc",
     "real_images_dir": "labelled_real_images",
@@ -286,14 +285,12 @@ class RealImageTileDataset(Dataset):
         self.transform = transform
         self.real_images_dir = Path(real_images_dir)
 
-        # Load annotations
         annotations_path = (
             self.real_images_dir / "annotations" / "instances_default.json"
         )
         with open(annotations_path) as f:
             coco_data = json.load(f)
 
-        # Build lookup
         img_to_anns = {}
         for ann in coco_data["annotations"]:
             img_id = ann["image_id"]
@@ -301,11 +298,9 @@ class RealImageTileDataset(Dataset):
                 img_to_anns[img_id] = []
             img_to_anns[img_id].append(ann)
 
-        # Filter to requested image IDs
         images = [img for img in coco_data["images"] if img["id"] in image_ids]
 
-        # Pre-tile all images
-        self.tiles = []  # List of (tile_image_np, tile_masks, tile_labels)
+        self.tiles = []  # (tile_image_np, tile_masks, tile_labels)
 
         rng = random.Random(seed)
 
@@ -320,7 +315,6 @@ class RealImageTileDataset(Dataset):
             image_np = np.array(image)
             width, height = image.size
 
-            # Build full-image GT masks
             anns = img_to_anns.get(img_id, [])
             full_gt_masks = []
             for ann in anns:
@@ -328,10 +322,8 @@ class RealImageTileDataset(Dataset):
                 if mask.sum() > 0:
                     full_gt_masks.append(mask)
 
-            # Generate tile coordinates
             tile_coords = get_tiles(width, height, tile_size, tile_overlap)
 
-            # Separate tiles with and without flowers
             flower_tiles = []
             empty_tiles = []
 
@@ -355,7 +347,6 @@ class RealImageTileDataset(Dataset):
                 else:
                     empty_tiles.append((tile_img, tile_masks, tile_labels))
 
-            # Subsample empty tiles
             n_empty_keep = int(
                 len(flower_tiles) * empty_tile_ratio / (1 - empty_tile_ratio)
             )
@@ -377,7 +368,6 @@ class RealImageTileDataset(Dataset):
             del image, image_np, full_gt_masks
             gc.collect()
 
-        # Shuffle tiles so empty/non-empty are mixed
         rng.shuffle(self.tiles)
 
         total_with_flowers = sum(
@@ -405,7 +395,6 @@ class RealImageTileDataset(Dataset):
             instance_masks = np.zeros((0, h, w), dtype=np.uint8)
             class_labels = np.array([], dtype=np.int64)
 
-        # Apply augmentations
         if self.transform is not None:
             transformed = self.transform(
                 image=image,
@@ -482,7 +471,7 @@ def collate_fn(batch):
 
 
 def compute_metrics(eval_pred):
-    """Compute evaluation metrics."""
+    """Return empty metrics dict; Mask2Former reports its own internal loss."""
     return {}
 
 
@@ -493,7 +482,6 @@ def main():
     np.random.seed(CONFIG["seed"])
     random.seed(CONFIG["seed"])
 
-    # Setup paths
     script_dir = Path(__file__).parent.parent
     synthetic_dir = script_dir / CONFIG["synthetic_dataset_dir"]
     real_images_dir = script_dir / CONFIG["real_images_dir"]
@@ -504,7 +492,6 @@ def main():
     print(f"Real images: {real_images_dir}")
     print(f"Output directory: {output_dir}")
 
-    # Load real image annotations to determine train/val split
     annotations_path = (
         real_images_dir / "annotations" / "instances_default.json"
     )
@@ -523,7 +510,6 @@ def main():
         role = "VAL" if img["id"] == val_image_id else "TRAIN"
         print(f"  [{role}] Image {img['id']}: {img['file_name']} ({n_anns} annotations)")
 
-    # Initialize processor and model
     print(f"\nLoading model: {CONFIG['model_name']}")
     processor = Mask2FormerImageProcessor.from_pretrained(
         CONFIG["model_name"],
@@ -537,13 +523,10 @@ def main():
         ignore_mismatched_sizes=True,
     )
 
-    # Create augmentation pipeline
     train_transform = get_augmentation_pipeline(CONFIG)
 
-    # --- Training datasets ---
     print("\n--- Building training dataset ---")
 
-    # Synthetic training data (all 891 images, with augmentation)
     synthetic_train = FlowerSegmentationDataset(
         dataset_dir=synthetic_dir,
         processor=processor,
@@ -551,7 +534,6 @@ def main():
         split="train",
     )
 
-    # Real training tiles (3 images, with augmentation)
     real_train = RealImageTileDataset(
         real_images_dir=real_images_dir,
         processor=processor,
@@ -564,13 +546,10 @@ def main():
         seed=CONFIG["seed"],
     )
 
-    # Combine synthetic + real for training
     train_dataset = ConcatDataset([synthetic_train, real_train])
 
-    # --- Validation dataset ---
     print("\n--- Building validation dataset ---")
 
-    # Real validation tiles (1 held-out image, no augmentation)
     val_dataset = RealImageTileDataset(
         real_images_dir=real_images_dir,
         processor=processor,
@@ -579,7 +558,7 @@ def main():
         tile_overlap=CONFIG["tile_overlap"],
         min_mask_area=CONFIG["min_mask_area"],
         empty_tile_ratio=CONFIG["empty_tile_ratio"],
-        transform=None,  # No augmentation for validation
+        transform=None,
         seed=CONFIG["seed"],
     )
 
@@ -590,7 +569,6 @@ def main():
     print(f"Validation dataset: {len(val_dataset)} tiles")
     print(f"{'=' * 60}")
 
-    # Training arguments
     training_args = TrainingArguments(
         output_dir=str(output_dir),
         num_train_epochs=CONFIG["num_epochs"],
@@ -612,7 +590,6 @@ def main():
         seed=CONFIG["seed"],
     )
 
-    # Initialize trainer
     trainer = Trainer(
         model=model,
         args=training_args,
@@ -622,11 +599,9 @@ def main():
         compute_metrics=compute_metrics,
     )
 
-    # Train
     print("\nStarting training...")
     trainer.train()
 
-    # Save final model
     final_model_dir = output_dir / "final_model"
     trainer.save_model(str(final_model_dir))
     processor.save_pretrained(str(final_model_dir))
