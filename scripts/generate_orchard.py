@@ -449,7 +449,7 @@ if __name__ == "__main__":
     print("  ✓ Viewport: clip_end=20000, shading=Material Preview")
 
     # Uncompressed for compatibility with Blender 4.2.1.
-    output_file = project_root / "two_by_two_orchard.blend"
+    output_file = project_root / "orchard.blend"
     bpy.ops.wm.save_as_mainfile(filepath=str(output_file), compress=False)
     print(f'Info: Saved as "{output_file.name}"')
     print(f"\n✓ Saved to: {output_file}")

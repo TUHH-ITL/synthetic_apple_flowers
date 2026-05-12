@@ -5,7 +5,9 @@
 src/__pycache__
 
 # Ignore 3D assets (I do not have the rights to share them)
-assets
+assets/apple_tree_qfynd2_4k
+assets/beech_bark_thspcaes_4k
+assets/HDRIs
 
 *.blend*
 

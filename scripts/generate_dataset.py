@@ -34,8 +34,8 @@ import numpy as np
 DEBUG = False
 
 CONFIG = {
-    "orchard_file": "orchard_30_clusters.blend",
-    "output_dir": "dataset_blenderproc_30_clusters",
+    "orchard_file": "orchard.blend",
+    "output_dir": "dataset_blenderproc",
     "num_images": 20,
     "full_resolution": (5328, 4608),
     "focal_length": 6.0,    # mm
