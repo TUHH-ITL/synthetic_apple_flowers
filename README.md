@@ -1,35 +1,27 @@
 # Blooming Apple Tree Generation
 
-Apple tree orchard generation and photorealistic dataset rendering for machine learning training data.
+Apple tree orchard generation and photorealistic dataset rendering for machine learning training data using  [BlenderProc](https://github.com/DLR-RM/BlenderProc).
 
 ## Overview
 
 This system generates synthetic training data of apple orchards with realistic flower placement and photorealistic rendering for computer vision tasks. Features include:
 
-- **Randomized Procedural Flowers**: Real-world measurements (18-25mm petals, 4-7mm stamens, 30-45mm diameter)
+- **Randomized Procedural Flowers**: 18-25mm petal range, 4-7mm stamens, 30-45mm diameter
 - **Three Growth Stages**: Pink bud, early bloom, and full bloom
 - **Clustering**: 4-6 flowers per cluster with king bloom hierarchy
 - **Photorealistic Rendering**: HDRI lighting with Cycles renderer
 - **Instance Segmentation**: COCO format annotations with occlusion awareness
 - **Tiled Rendering**: Memory-efficient 640x640 tiles from 5328x4608 virtual resolution
-- **Basler Camera**: Camera specifications (13.30mm x 11.53mm sensor)
 
 ## Example Output
 
-### RGB Render
-![RGB Render](img/demo_rgb.png)
-
-### Distance Map
-![Distance Map](img/demo_distance.png)
-
-### Segmentation Maps
-| Category Segmentation | Instance Segmentation |
+| RGB Render | Distance Map |
 |:---------------------:|:--------------------:|
+| ![RGB Render](img/demo_rgb.png) | ![Distance Map](img/demo_distance.png) |
+| **Category Segmentation** | **Instance Segmentation** |
 | ![Category Segmap](img/demo_segmap_by_category.png) | ![Colored Segmap](img/demo_segmap_colored.png) |
 
 ## Assets
-
-### Included
 
 - **Petal textures** (`assets/petal_*/`) — created for this project, included in the repository.
 - **HDRIs** (`assets/HDRIs/`) — CC0 downloads from [Poly Haven](https://polyhaven.com/hdris). Not included in the repo; see setup instructions below.
@@ -91,6 +83,7 @@ Place HDRI environment maps (.exr files) in `assets/HDRIs/`:
 - `autumn_hill_view_4k.exr`
 
 Free HDRIs available from: [Poly Haven](https://polyhaven.com/hdris)
+The links to all HDRIs used in this project are listed in [links_to_assets.md](links_to_assets.md).
 
 ## Quick Start
 
@@ -118,7 +111,7 @@ blender --background --python scripts/generate_orchard.py
 
 **What it does:**
 
-- Creates 2x2 grid of apple trees (4m row spacing)
+- Creates 2x2 grid of apple trees (3.5m row spacing)
 - Generates 30 flower variants (pink bud, early bloom, full bloom)
 - Places ~60-80 flowers per tree in clusters
 - Saves complete scene to `orchard.blend`
@@ -161,7 +154,7 @@ blenderproc run scripts/generate_dataset.py
 ORCHARD_LAYOUT = {
     "rows": 2,
     "trees_per_row": 2,
-    "row_spacing": 4000.0,   # 4m between rows
+    "row_spacing": 3500.0,   # 3.5m between rows
     "tree_spacing": 1000.0,  # 1m between trees in row
     "position_jitter": 100.0,
     "rotation_jitter": 15.0,
@@ -191,6 +184,7 @@ CONFIG = {
     "tile_overlap": 128,
     "min_flowers_per_tile": 1,
     "empty_tile_ratio": 0.1,
+    "enable_distance": True,
 }
 ```
 
@@ -211,8 +205,8 @@ CONFIG = {
 `orchard.blend`:
 
 - grid of apple trees with realistic spacing
-- 30 flower variants in library (pink bud, early bloom, full bloom)
-- ~60-80 positioned flowers per tree
+- 30 flower variants in library from all growth stages (pink bud, early bloom, full bloom)
+- Randomized flower placement per tree (numbers can be configured)
 - Reusable for multiple dataset generations
 
 ### BlenderProc Dataset Output
@@ -301,9 +295,7 @@ dataset_blenderproc/
 
 ## Camera Specifications
 
-### Basler Camera Configuration
-
-The system simulates a Basler industrial camera with the following specifications:
+The system simulates an industrial camera with the following specifications:
 
 | Parameter | Value | Notes |
 |-----------|-------|-------|
@@ -333,8 +325,6 @@ With 6mm focal length on 13.30mm x 11.53mm sensor:
 - **Vertical FOV**: ~93°
 - **Coverage at 2m distance**: ~3.8m x 3.3m
 
-This wide FOV captures multiple trees and surrounding context, ideal for agricultural robotics.
-
 ## Flower Biology Details
 
 ### Growth Stages
@@ -347,7 +337,7 @@ This wide FOV captures multiple trees and surrounding context, ideal for agricul
 
 ### Cluster Structure
 
-- **4-6 flowers per cluster** (typically 5)
+- **4-6 flowers per cluster**
 - **King bloom**: Central flower, 20% larger, opens first
 - **King bloom hierarchy**: Always at least as developed as secondary flowers
 - **Spacing**: ~30mm cluster diameter
@@ -381,24 +371,6 @@ All dimensions based on real *Malus domestica* measurements:
 | 10 camera poses (tiles) | ~500 MB | ~80-100 | Tiles + depth + annotations |
 | 100 camera poses (tiles) | ~5 GB | ~800-1000 | Full training set |
 | Full-res image (single) | ~50 MB | 1 | 5328x4608 PNG |
-
-### Rendering Speed Optimization
-
-**For faster rendering:**
-
-```python
-"samples": 64,              # Reduce from 128
-"render_engine": "EEVEE",   # Much faster, less realistic
-"tile_size": 512,           # Smaller tiles = faster
-```
-
-**For better quality:**
-
-```python
-"samples": 256,             # Increase from 128
-"use_denoising": True,      # Enable AI denoising
-"tile_size": 1024,          # Larger tiles = more detail
-```
 
 ## Troubleshooting
 
@@ -470,56 +442,6 @@ pip install blenderproc
 - Verify orchard was generated successfully
 - Check console for "DEBUG: No flowers projected to screen"
 
-### Rendering very slow
-
-**Problem:** High sample count or CPU rendering
-
-**Solution:**
-
-```python
-# In config
-"samples": 64,              # Reduce from 128
-"render_engine": "EEVEE",   # Faster alternative to CYCLES
-```
-
-Also ensure GPU rendering enabled:
-
-- Edit → Preferences → System → Cycles Render Devices
-- Select your GPU (CUDA/OptiX/Metal)
-
-### Out of GPU memory
-
-**Problem:** Scene too large for GPU VRAM
-
-**Solution:**
-
-```python
-# Reduce memory usage
-"tile_size": 512,           # Smaller tiles
-"samples": 64,              # Fewer samples
-```
-
-Or use CPU rendering (slower but unlimited memory):
-
-```python
-"render_engine": "CYCLES",
-# Then in Blender preferences, use CPU device
-```
-
-### Import errors in Python
-
-**Problem:** Package paths not set correctly
-
-**Solution:**
-
-```python
-# Add to top of script if needed
-import sys
-from pathlib import Path
-project_root = Path(__file__).parent.parent
-sys.path.insert(0, str(project_root))
-```
-
 ## Integration
 
 ### Direct COCO Format Support
@@ -530,15 +452,6 @@ The BlenderProc dataset output is directly compatible with:
 - **YOLO**: Object detection (convert bbox format)
 - **MMDetection**: Multi-format support
 - **PyTorch**: Native COCO dataset loaders
-
-### Domain Adaptation
-
-To improve real-world performance:
-
-1. **Mix synthetic + real data**: 80% synthetic, 20% real
-2. **Domain randomization**: Vary HDRI backgrounds
-3. **Augmentation**: Additional transforms in training
-4. **Fine-tuning**: Pre-train on synthetic, fine-tune on real
 
 ### Distance Map Usage
 
@@ -594,126 +507,3 @@ blenderproc run scripts/generate_dataset.py
 **Output:** `dataset_blenderproc/` with tiles, distance, and annotations
 
 **Config:** Camera poses, tile settings, rendering parameters
-
-## Development
-
-### Package Structure
-
-The `src/` package uses standard Python imports:
-
-```python
-# In any script:
-from src import FlowerLibrary
-from src import place_flowers_on_tree
-from src.flower_generator import AppleFlowerSpec
-```
-
-### Adding Features
-
-#### New Flower Stages
-
-Edit `src/flower_generator.py`:
-
-```python
-def generate_flower_params():
-    stages = {
-        "pink_bud": {...},
-        "early_bloom": {...},
-        "full_bloom": {...},
-        "wilted": {...},  # Add new stage
-    }
-```
-
-#### Custom Tree Shapes
-
-Modify Sapling parameters in `generate_orchard.py`:
-
-```python
-tree_params = {
-    "0": 0,           # Tree shape preset
-    "1": 1.0,         # Branch distribution
-    "2": [4, 0, 3],   # Branch levels
-    # ... see Sapling addon docs
-}
-```
-
-#### Different Orchard Layouts
-
-Adjust grid parameters in `generate_orchard.py`:
-
-```python
-ORCHARD_LAYOUT = {
-    "rows": 3,
-    "trees_per_row": 4,
-    "row_spacing": 3500.0,
-}
-```
-
-#### Custom Camera Trajectories
-
-Modify `get_camera_pose_realistic()` in `generate_dataset.py`:
-
-```python
-def get_camera_pose_realistic(tree_position, image_idx):
-    # Custom movement pattern
-    angle = (image_idx / total_poses) * 2 * math.pi
-    distance = 2000.0 + 500.0 * math.sin(angle)
-    # ... custom positioning logic
-```
-
-## Pipeline Architecture
-
-```text
-┌─────────────────────────────────────────────────────────────────┐
-│                    ORCHARD GENERATION                           │
-│  (scripts/generate_orchard.py)                                  │
-│                                                                 │
-│  1. Generate flower library (30 variants)                      │
-│  2. Create 2x2 tree grid (Sapling addon)                      │
-│  3. Place flowers on branches (biological clustering)          │
-│  4. Save → orchard.blend                                       │
-└────────────────────────┬────────────────────────────────────────┘
-                         │
-                         ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                  DATASET GENERATION                             │
-│                                                                 │
-│  ┌──────────────────────────────────────┐                     │
-│  │  BlenderProc Tiled                   │                     │
-│  │  (generate_dataset)                  │                     │
-│  │                                      │                     │
-│  │  • 640x640 tiles                     │                     │
-│  │  • COCO annotations                  │                     │
-│  │  • Occlusion aware                   │                     │
-│  │  • Distance maps                     │                     │
-│  └──────────────────┬───────────────────┘                     │
-│                     │                                         │
-│                     ▼                                         │
-│           dataset_blenderproc/                                │
-└─────────────────────────────────────────────────────────────────┘
-                         │
-                         ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                    ML TRAINING                                  │
-│                                                                 │
-│  • Detectron2 (Instance Segmentation)                          │
-│  • YOLO (Object Detection)                                     │
-│  • Custom models                                               │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-## Related Projects
-
-- **BlenderProc**: [https://github.com/DLR-RM/BlenderProc](https://github.com/DLR-RM/BlenderProc)
-- **Poly Haven HDRIs**: [https://polyhaven.com/hdris](https://polyhaven.com/hdris)
-
-## Project Status
-
-- ✅ Orchard generation with realistic tree placement
-- ✅ Randomized procedural flower models (3 growth stages)
-- ✅ BlenderProc integration for tiled rendering
-- ✅ COCO format instance segmentation annotations
-- ✅ Depth map generation
-- 🚧 More realistic flower meshes
-- 🚧 Seasonal variation (leaf density, fruit)
-- 📋 Weather conditions (rain, fog, different lighting)

@@ -130,7 +130,7 @@ PINK_LEVELS = ["white", "light", "medium", "heavy"]
 ORCHARD_LAYOUT = {
     "rows": 2,
     "trees_per_row": 2,
-    "row_spacing": 4000.0,   # 4m between rows (robot navigation clearance)
+    "row_spacing": 3500.0,   # 3.5m between rows (robot navigation clearance)
     "tree_spacing": 1000.0,  # 1m between trees in a row
     "position_jitter": 100.0,
     "rotation_jitter": 15.0,

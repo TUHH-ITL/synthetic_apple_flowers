@@ -18,6 +18,7 @@ Configuration:
     tile_overlap        Pixel overlap between adjacent tiles (default 128)
     min_flowers_per_tile  Minimum flowers for a tile to be a "flower tile"
     empty_tile_ratio    Target fraction of tiles without flowers (default 0.1)
+    enable_distance     Whether to save distance maps alongside RGB tiles (default True)
 
 Usage:
     .venv/bin/blenderproc run scripts/generate_dataset.py
@@ -74,6 +75,7 @@ CONFIG = {
     "render_engine": "CYCLES",
     "samples": 128,
     "use_denoising": True,
+    "enable_distance": True,
 }
 
 
@@ -584,7 +586,8 @@ def generate_dataset():
         },
     )
 
-    bproc.renderer.enable_distance_output(activate_antialiasing=True)
+    if CONFIG["enable_distance"]:
+        bproc.renderer.enable_distance_output(activate_antialiasing=True)
 
     print(f"\n[1/2] Generating {CONFIG['num_images']} camera poses and rendering tiles...")
 
@@ -595,7 +598,7 @@ def generate_dataset():
 
     all_data = {
         "colors": [],
-        "distance": [],
+        "distance": [] if CONFIG["enable_distance"] else None,
         "category_id_segmaps": [],
         "instance_segmaps": [],
         "instance_attribute_maps": [],
@@ -655,7 +658,8 @@ def generate_dataset():
                 print(f"      DEBUG: Render output keys: {list(tile_data.keys())}")
 
             all_data["colors"].extend(tile_data["colors"])
-            all_data["distance"].extend(tile_data["distance"])
+            if CONFIG["enable_distance"]:
+                all_data["distance"].extend(tile_data["distance"])
             all_data["category_id_segmaps"].extend(tile_data["category_id_segmaps"])
             all_data["instance_segmaps"].extend(tile_data["instance_segmaps"])
             all_data["instance_attribute_maps"].extend(tile_data["instance_attribute_maps"])
@@ -727,7 +731,7 @@ def generate_dataset():
         )
     print(f"  Saved tile metadata: {tile_metadata_path}")
 
-    if "distance" in data:
+    if CONFIG["enable_distance"] and data["distance"]:
         distance_dir = output_dir / "distance"
         distance_dir.mkdir(exist_ok=True)
 
