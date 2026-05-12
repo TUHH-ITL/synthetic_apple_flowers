@@ -118,7 +118,7 @@ blender --background --python scripts/generate_orchard.py
 
 **Time:** ~5-10 minutes
 
-### Step 2A: Generate Tiled Dataset with BlenderProc (Recommended)
+### Step 2: Generate Tiled Dataset with BlenderProc (Recommended)
 
 Generate COCO-format dataset with tiled rendering:
 
@@ -139,12 +139,12 @@ blenderproc run scripts/generate_dataset.py
 
 **Configuration:**
 
-- Virtual resolution: 5328x4608 (Basler camera)
+- Virtual resolution: 5328x4608
 - Tile size: 640x640
 - Only annotates flowers in closest row
 - Occlusion-aware rendering
 
-**Time:** ~30-60 minutes for 10 camera poses
+**Time:** ~30-60 minutes for 10 camera poses with an RTX 4090 GPU
 
 ## Configuration
 
@@ -309,7 +309,7 @@ The system simulates an industrial camera with the following specifications:
 
 ### Camera Positioning
 
-The camera is positioned to simulate realistic robot viewpoints:
+The camera is positioned to simulate realistic robot viewpoints matching a stationary camera on a vehicle moving along the orchard rows. Key positioning parameters include:
 
 - **Movement**: Along row gaps (perpendicular to tree rows)
 - **Orientation**: Points directly at trees (perpendicular to rows)
