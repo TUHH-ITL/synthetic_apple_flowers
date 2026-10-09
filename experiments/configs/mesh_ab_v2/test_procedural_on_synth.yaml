@@ -1,0 +1,30 @@
+# v2 of the mesh A/B. Differs from mesh_ab in three ways, all of them
+# upstream of training: petal materials are fixed (the opacity map no longer
+# drives Alpha, so petals are opaque, and the five-petal atlas is sampled per
+# petal instead of across the whole sheet, with procedural petals given a UV
+# layer they previously lacked), library sepals swing to their open angle, and
+# masks go through the tight+fill convention with a 3-fragment cap and a 20 px
+# floor on tile-edge pieces. The artist training split is subsampled to the
+# procedural arm's 459 tiles by scripts/match_ab_batch_size.py.
+# Same model, scored on its OWN synthetic test split rather than on real.
+# If a model cannot segment the data it was trained on, the problem is in the
+# labels or the evaluation, not in the sim2real gap.
+paths:
+  batch_root:    "/home/workstation/oskar/synthetic_apple_flowers/data/processed/mesh_ab_v2_procedural"
+  model_weights: "/home/workstation/oskar/synthetic_apple_flowers/results/mesh_ab_v2_procedural/train/model_final.pth"
+  output_dir:    "/home/workstation/oskar/synthetic_apple_flowers/results/mesh_ab_v2_procedural/test_on_synth"
+
+experiment:
+  name: "mesh_ab_v2_procedural_on_synth"
+  batch_name: "v2meshprocedural"
+
+datasets:
+  test: "synthetic_test"
+
+model:
+  config_file: "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml"
+  num_classes: 1
+  roi_batch_size_per_image: 512
+
+system:
+  device: "cuda:0"

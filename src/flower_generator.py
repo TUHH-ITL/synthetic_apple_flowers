@@ -7,7 +7,7 @@ import bmesh
 import bpy
 from mathutils import Vector
 
-from .material_setup import create_petal_material
+from .material_setup import create_petal_material, normalise_petal_uv
 
 
 class AppleFlowerSpec:
@@ -218,6 +218,7 @@ def create_petal_object(
     else:
         pink_level = "white"
 
+    normalise_petal_uv(mesh)
     mat = create_petal_material(pink_level=pink_level)
     obj.data.materials.append(mat)
 
@@ -365,7 +366,7 @@ def create_receptacle_object(name="Receptacle"):
 
     obj = bpy.data.objects.new(name, mesh)
 
-    mat = create_material("Receptacle_Mat", (0.6, 0.7, 0.5, 1.0))
+    mat = create_material("FlowerGreen_Mat", FLOWER_GREEN)
     obj.data.materials.append(mat)
 
     return obj
@@ -411,7 +412,7 @@ def create_sepal_object(sepal_id, name="Sepal"):
 
     obj = bpy.data.objects.new(f"{name}_{sepal_id}", mesh)
 
-    mat = create_material(f"Sepal_Mat_{sepal_id}", (0.25, 0.5, 0.25, 1.0))
+    mat = create_material("FlowerGreen_Mat", FLOWER_GREEN)
     obj.data.materials.append(mat)
 
     return obj
@@ -466,13 +467,20 @@ def create_pedicel_object(name="Pedicel"):
 
     obj = bpy.data.objects.new(name, mesh)
 
-    mat = create_material("Pedicel_Mat", (0.45, 0.55, 0.35, 1.0))
+    mat = create_material("FlowerGreen_Mat", FLOWER_GREEN)
     obj.data.materials.append(mat)
 
     for poly in mesh.polygons:
         poly.use_smooth = True
 
     return obj
+
+
+# Pedicel, calyx tube and sepals are one continuous piece of green tissue on a
+# real flower, so they share a material instead of carrying three different
+# greens. The artist library uses the same constant, so the two arms of the
+# mesh comparison stay comparable.
+FLOWER_GREEN = (0.30, 0.50, 0.27, 1.0)
 
 
 def create_material(name, color):

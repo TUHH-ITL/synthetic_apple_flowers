@@ -1,0 +1,36 @@
+# Scenario A/B: procedural vs artist meshes, built and scored per camera domain.
+#
+# The two real domains are separate scenarios. Their hand labels disagree on the
+# fragment ceiling (6 vs 3), the speck floor (10px vs 20px) and the canopy
+# density (35.3 vs 15.4 instances per megapixel of flower-bearing tile), so each
+# arm is built with --scenario and scored only against its own camera.
+#
+# Training tiles are matched within a scenario by scripts/match_ab_batch_size.py,
+# because the arms do not survive harmonisation at the same rate. What is not
+# matched is instances per tile -- the artist arm carries about 1.3x more, which
+# is the geometry under test rather than a sampling artefact.
+
+# Scored on every non-empty, un-augmented tile of its own camera: 134 Basler
+# tiles / 1936 instances, 111 ZED tiles / 608 instances. The older 15-tile
+# Basler split existed because earlier experiments trained on real data and had
+# to hold most of it back; nothing here trains on real, so holding it back only
+# cost statistical power.
+paths:
+  batch_root:    "/home/workstation/oskar/synthetic_apple_flowers/data/processed/basler_batch"
+  model_weights: "/home/workstation/oskar/synthetic_apple_flowers/results/scen_basler_artist/train/model_final.pth"
+  output_dir:    "/home/workstation/oskar/synthetic_apple_flowers/results/scen_basler_artist/test_on_real"
+
+experiment:
+  name: "scen_basler_artist_on_real"
+  batch_name: "real"
+
+datasets:
+  test: "real_test"
+
+model:
+  config_file: "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml"
+  num_classes: 1
+  roi_batch_size_per_image: 512
+
+system:
+  device: "cuda:1"

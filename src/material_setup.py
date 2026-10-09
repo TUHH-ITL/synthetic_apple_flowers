@@ -205,6 +205,91 @@ def create_leaf_material():
     return mat
 
 
+# The delivered petal base-colour textures are very close to neutral: measured
+# in CIE Lab they sit at a* +0.05 (white) through +1.82 (heavy), while blossoms
+# in both hand-annotated real sets measure a* +8.8 (Basler, overcast) and +8.3
+# (ZED, direct sun). Two cameras under opposite lighting agreeing to within 0.5
+# makes that a property of the flower, not the light, so the textures are simply
+# not pink. Rather than repaint them, each is multiplied by a tint that lands the
+# rendered blossom on a realistic hue while keeping the texture's own detail and
+# most of its lightness.
+#
+# The multipliers below were solved numerically against the measured mean of
+# each texture; scripts/analysis/compare_blossom_colour.py re-measures the
+# rendered result against the real sets after any change here.
+# The petal textures are a five-petal atlas on a grey sheet, not a single petal
+# filling the image, so a blade whose UVs span the whole sheet samples all five
+# petals plus the background and renders grey with white blotches. These are
+# the atlas cells measured from opacity_map.png (blob bounding boxes).
+PETAL_ATLAS_CELLS = 5
+PETAL_ATLAS_U0 = 0.0410
+PETAL_ATLAS_STRIDE = 0.1853
+PETAL_ATLAS_W = 0.1817
+PETAL_ATLAS_V0 = 0.3828
+PETAL_ATLAS_H = 0.2295
+# The measured cell is the blob's bounding box, so its border sits exactly on
+# the atlas background. Sampling right up to it drags a grey fringe around the
+# blade's rim, so the cell is inset by 2% on each side.
+_INSET = 0.02
+PETAL_ATLAS_U0 += PETAL_ATLAS_W * _INSET
+PETAL_ATLAS_V0 += PETAL_ATLAS_H * _INSET
+PETAL_ATLAS_W *= 1.0 - 2.0 * _INSET
+PETAL_ATLAS_H *= 1.0 - 2.0 * _INSET
+
+
+def normalise_petal_uv(mesh):
+    """Rescale a petal's UV layer so the blade fills [0,1], creating one if
+    the mesh has none.
+
+    The two arms arrive here differently. The artist blade carries an authored
+    unwrap, but it was made for a texture holding one centred petal, so it
+    spans only u[0.21,0.82] of our atlas. The procedural blade has no UV layer
+    at all, so every texture samples a single point and the petal comes out
+    flat. Normalising both to [0,1] lets one Mapping node in the material put
+    either of them on an atlas cell, which also keeps the A/B honest: the arms
+    are then textured by the same path instead of one being untextured.
+
+    Idempotent -- a layer already filling [0,1] is left as it is.
+    """
+    if not mesh.polygons:
+        return
+
+    layer = mesh.uv_layers.active
+    if layer is None:
+        layer = mesh.uv_layers.new(name="UVMap")
+        # Planar project on the blade's local X/Y. The petal is modelled as a
+        # near-flat sheet in that plane, so this is the unwrap an artist would
+        # make by hand, and it costs no seam decisions.
+        xs = [v.co.x for v in mesh.vertices]
+        ys = [v.co.y for v in mesh.vertices]
+        x0, x1 = min(xs), max(xs)
+        y0, y1 = min(ys), max(ys)
+        dx = (x1 - x0) or 1.0
+        dy = (y1 - y0) or 1.0
+        for poly in mesh.polygons:
+            for loop_index in poly.loop_indices:
+                co = mesh.vertices[mesh.loops[loop_index].vertex_index].co
+                layer.data[loop_index].uv = ((co.x - x0) / dx, (co.y - y0) / dy)
+        return
+
+    us = [datum.uv[0] for datum in layer.data]
+    vs = [datum.uv[1] for datum in layer.data]
+    u0, u1 = min(us), max(us)
+    v0, v1 = min(vs), max(vs)
+    du = (u1 - u0) or 1.0
+    dv = (v1 - v0) or 1.0
+    for datum in layer.data:
+        datum.uv = ((datum.uv[0] - u0) / du, (datum.uv[1] - v0) / dv)
+
+
+PETAL_TINT = {
+    "white": (1.0, 0.835, 0.770),    # a* +0.04 -> +4.0
+    "light": (1.0, 0.765, 0.730),    # a* +0.31 -> +7.0
+    "medium": (1.0, 0.715, 0.690),   # a* +0.88 -> +9.5
+    "heavy": (1.0, 0.660, 0.660),    # a* +2.02 -> +13.0
+}
+
+
 def create_petal_material(pink_level="medium"):
     """Create PBR petal material with translucency.
 
@@ -258,9 +343,64 @@ def create_petal_material(pink_level="medium"):
     node_bsdf = nodes.new("ShaderNodeBsdfPrincipled")
     node_bsdf.location = (400, 0)
 
+    # Put every texture on one cell of the five-petal atlas. Without this the
+    # blade samples the whole sheet -- all five petals and the grey background
+    # -- and renders as grey with white blotches. Object Info's per-object
+    # Random picks the cell, so the five petals of a flower get different vein
+    # patterns from one shared material instead of five copies of it.
+    node_texcoord = nodes.new("ShaderNodeTexCoord")
+    node_texcoord.location = (-1400, 200)
+
+    node_objinfo = nodes.new("ShaderNodeObjectInfo")
+    node_objinfo.location = (-1400, -100)
+
+    node_cell = nodes.new("ShaderNodeMath")
+    node_cell.operation = "MULTIPLY"
+    node_cell.inputs[1].default_value = float(PETAL_ATLAS_CELLS)
+    node_cell.location = (-1250, -100)
+    links.new(node_objinfo.outputs["Random"], node_cell.inputs[0])
+
+    node_cell_floor = nodes.new("ShaderNodeMath")
+    node_cell_floor.operation = "FLOOR"
+    node_cell_floor.location = (-1100, -100)
+    links.new(node_cell.outputs["Value"], node_cell_floor.inputs[0])
+
+    node_cell_u = nodes.new("ShaderNodeMath")
+    node_cell_u.operation = "MULTIPLY_ADD"
+    node_cell_u.inputs[1].default_value = PETAL_ATLAS_STRIDE
+    node_cell_u.inputs[2].default_value = PETAL_ATLAS_U0
+    node_cell_u.location = (-950, -100)
+    links.new(node_cell_floor.outputs["Value"], node_cell_u.inputs[0])
+
+    node_offset = nodes.new("ShaderNodeCombineXYZ")
+    node_offset.inputs["Y"].default_value = PETAL_ATLAS_V0
+    node_offset.location = (-800, -100)
+    links.new(node_cell_u.outputs["Value"], node_offset.inputs["X"])
+
+    node_mapping = nodes.new("ShaderNodeMapping")
+    node_mapping.vector_type = "POINT"
+    node_mapping.inputs["Scale"].default_value = (
+        PETAL_ATLAS_W, PETAL_ATLAS_H, 1.0,
+    )
+    node_mapping.location = (-900, 200)
+    links.new(node_texcoord.outputs["UV"], node_mapping.inputs["Vector"])
+    links.new(node_offset.outputs["Vector"], node_mapping.inputs["Location"])
+
     node_base_color = nodes.new("ShaderNodeTexImage")
     node_base_color.image = bpy.data.images.load(str(textures["base_color"]))
     node_base_color.location = (-600, 400)
+    links.new(node_mapping.outputs["Vector"], node_base_color.inputs["Vector"])
+
+    # Tint toward a real blossom's hue. Multiplying attenuates green and blue
+    # rather than adding red, which keeps the texture's variation intact
+    # instead of flattening it under a wash of colour.
+    tint = PETAL_TINT.get(pink_level, PETAL_TINT["medium"])
+    node_tint = nodes.new("ShaderNodeMixRGB")
+    node_tint.blend_type = "MULTIPLY"
+    node_tint.inputs["Fac"].default_value = 1.0
+    node_tint.inputs["Color2"].default_value = (*tint, 1.0)
+    node_tint.location = (-500, 400)
+    links.new(node_base_color.outputs["Color"], node_tint.inputs["Color1"])
 
     if pink_level == "heavy":
         # Extreme color boost for pink buds — deep pink to vibrant red.
@@ -269,7 +409,7 @@ def create_petal_material(pink_level="medium"):
         node_color_boost.inputs["Hue"].default_value = 0.5 + random.uniform(-0.08, -0.03)
         node_color_boost.inputs["Saturation"].default_value = random.uniform(2.2, 3.5)
         node_color_boost.inputs["Value"].default_value = random.uniform(1.2, 1.5)
-        links.new(node_base_color.outputs["Color"], node_color_boost.inputs["Color"])
+        links.new(node_tint.outputs["Color"], node_color_boost.inputs["Color"])
 
         node_hue_sat = nodes.new("ShaderNodeHueSaturation")
         node_hue_sat.location = (-200, 400)
@@ -284,7 +424,7 @@ def create_petal_material(pink_level="medium"):
         node_hue_sat.inputs["Hue"].default_value = 0.5 + random.uniform(-0.02, 0.02)
         node_hue_sat.inputs["Saturation"].default_value = random.uniform(0.95, 1.05)
         node_hue_sat.inputs["Value"].default_value = 1.0
-        links.new(node_base_color.outputs["Color"], node_hue_sat.inputs["Color"])
+        links.new(node_tint.outputs["Color"], node_hue_sat.inputs["Color"])
         links.new(node_hue_sat.outputs["Color"], node_bsdf.inputs["Base Color"])
 
     node_normal_map = nodes.new("ShaderNodeNormalMap")
@@ -294,6 +434,7 @@ def create_petal_material(pink_level="medium"):
     node_normal_tex.image = bpy.data.images.load(str(textures["normal"]))
     node_normal_tex.image.colorspace_settings.name = "Non-Color"
     node_normal_tex.location = (-400, -200)
+    links.new(node_mapping.outputs["Vector"], node_normal_tex.inputs["Vector"])
     links.new(node_normal_tex.outputs["Color"], node_normal_map.inputs["Color"])
     links.new(node_normal_map.outputs["Normal"], node_bsdf.inputs["Normal"])
 
@@ -301,18 +442,27 @@ def create_petal_material(pink_level="medium"):
     node_roughness.image = bpy.data.images.load(str(textures["roughness"]))
     node_roughness.image.colorspace_settings.name = "Non-Color"
     node_roughness.location = (-400, 0)
+    links.new(node_mapping.outputs["Vector"], node_roughness.inputs["Vector"])
     links.new(node_roughness.outputs["Color"], node_bsdf.inputs["Roughness"])
 
     node_opacity = nodes.new("ShaderNodeTexImage")
     node_opacity.image = bpy.data.images.load(str(textures["opacity"]))
     node_opacity.image.colorspace_settings.name = "Non-Color"
     node_opacity.location = (-400, 200)
-    links.new(node_opacity.outputs["Color"], node_bsdf.inputs["Alpha"])
+    links.new(node_mapping.outputs["Vector"], node_opacity.inputs["Vector"])
+    # The opacity map is a flat-card cutout: it is 85% below 0.5 and averages
+    # 0.147, so it carries the petal's outline, not its surface opacity. Both
+    # arms model the petal as real geometry that already has that outline, so
+    # driving Alpha with it punches the blade full of holes -- the rendered
+    # silhouette dropped from 99334 px to 38790 px and broke into 12 pieces,
+    # which is where the shredded "webbed" instance masks came from. The map
+    # still gates translucency below, which is a genuine use for it.
 
     node_translucency = nodes.new("ShaderNodeTexImage")
     node_translucency.image = bpy.data.images.load(str(textures["translucency"]))
     node_translucency.image.colorspace_settings.name = "sRGB"
     node_translucency.location = (-800, -400)
+    links.new(node_mapping.outputs["Vector"], node_translucency.inputs["Vector"])
 
     node_multiply = nodes.new("ShaderNodeMix")
     node_multiply.data_type = "RGBA"

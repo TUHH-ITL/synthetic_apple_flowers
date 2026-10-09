@@ -1,3 +1,5 @@
+import blenderproc as bproc  # isort: skip  # must be first line for BlenderProc
+
 """Generate a tiled BlenderProc dataset with COCO instance segmentation annotations.
 
 Loads the orchard from generate_orchard.py and renders only tiles that contain
@@ -22,12 +24,13 @@ Configuration:
 
 Usage:
     .venv/bin/blenderproc run scripts/generate_dataset.py
+    .venv/bin/blenderproc run scripts/generate_dataset.py -- --orchard orchard_100_clusters.blend --output dataset_blenderproc_100_clusters --num-images 40
 """
 
-import blenderproc as bproc  # isort: skip
-
+import argparse
 import math
 import random
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -42,41 +45,257 @@ CONFIG = {
     "focal_length": 6.0,    # mm
     "sensor_width": 13.30,  # mm
     "sensor_height": 11.53,  # mm
-    "camera_distance_range": (3600.0, 4000.0),  # mm to closest tree
+    "camera_distance_range": (2500.0, 4000.0),  # mm to closest tree
     "camera_height_range": (1400.0, 2000.0),    # mm above ground
+    "orbit": False,  # 360° azimuth orbit; use --orbit for single-tree orchards
     "tile_size": 640,
     "tile_overlap": 128,
     "min_flowers_per_tile": 1,
     "empty_tile_ratio": 0.1,
+    # Instances smaller than this are dropped to background before the COCO
+    # writer sees them. Human annotators do not label specks: the 1st
+    # percentile of real instance area is 56 px in the Basler set and 50 px in
+    # the ZED set, so anything under ~40 px is an artefact of tiling and
+    # occlusion, not something the real ground truth would contain. The floor
+    # sits just below both percentiles so the handful of genuinely tiny real
+    # instances still have synthetic counterparts.
+    "min_instance_area_px": 40,
+    # Leaf occlusion splits a rendered blossom into crescents. The closing is
+    # deliberately small: measured against the ZED labels, an unoccluded apple
+    # blossom is a five-pointed star of solidity 0.70, and a human tracing one
+    # keeps the notches between the petals. A radius that rounds them off also
+    # reaches sideways far enough to merge the mask with the next blossom.
+    "mask_close_frac": 0.04,
+    "mask_close_radius_limits": (0, 2),
+    # After closing, satellite pieces below this many pixels are dropped. The
+    # threshold is absolute rather than a fraction of the largest piece,
+    # because it is calibrated against what a human actually drew: the
+    # smallest satellite in the ZED set is 23 px (median 282), while the
+    # renderer emits 4 px slivers glimpsed through a leaf gap. A relative cut
+    # at 15% of the largest piece would have deleted the 12.2% satellite that
+    # does exist in the real set; 20 px sits below everything real.
+    "mask_min_satellite_px": 20,
+    # Tiles containing a blossom shattered into more pieces than this are
+    # dropped outright. The real labels run 95.5% single-piece, 4.2% two,
+    # 0.3% three, and never more: a four-piece mask is a label type the real
+    # ground truth has no example of, so the tile teaches a shape that cannot
+    # pay off. Two-piece masks are kept -- the real set contains those.
+    "max_mask_fragments": 3,
+    # Blossoms sliced by a tile boundary become strips that no full-image
+    # annotation would ever contain, but deleting every sliced copy leaves
+    # visible blossom pixels unlabelled in the tile that cut them, which
+    # teaches the RPN and the classifier to call a real flower background --
+    # the one failure mode worse than a ragged mask. So a sliced piece is kept
+    # and only slivers go, under a floor of its own: 20 px rather than the
+    # 40 px that whole instances face, because a cut blossom is legitimately
+    # smaller than an uncut one and the alternative to a small label here is
+    # no label at all.
+    "drop_border_instances": True,
+    "min_border_area_px": 20,
+    # The real COCO files from both cameras use this single class name.
+    "annotation_class_name": "appleflower",
     "hdri_dir": "assets/HDRIs",
-    "hdri_files": [
-        "alps_field_4k.exr",
-        "dry_orchard_meadow_4k.exr",
-        "killesberg_park_4k.exr",
-        "autumn_hill_view_4k.exr",
-        "evening_meadow_4k.exr",
-        "meadow_2_4k.exr",
-        "bloem_field_sunrise_4k.exr",
-        "farmland_overcast_4k.exr",
-        "resting_place_4k.exr",
-        "bryanston_park_sunrise_4k.exr",
-        "flower_hillside_4k.exr",
-        "river_alcove_4k.exr",
-        "charolettenbrunn_park_4k.exr",
-        "hilly_terrain_01_4k.exr",
-        "sunflowers_4k.exr",
-        "cloudy_netted_nursery_4k.exr",
-        "horn-koppe_spring_4k.exr",
-        "sunny_rose_garden_4k.exr",
-        "dreifaltigkeitsberg_4k.exr",
-        "je_gray_02_4k.exr",
-        "wildflower_field_4k.exr",
+    # The two camera domains were shot under different skies: the Basler
+    # mapping frames on an overcast, drizzly day, the ZED pruning frames in
+    # direct sun. Those are different lighting problems, not different
+    # materials, so the pool is split by what each probe actually contains --
+    # measured with scripts/analysis/classify_hdris.py, because Poly Haven's
+    # own metadata does not predict it (charolettenbrunn_park lights a scene
+    # with a hard sun at evs_cap 24, while several assets tagged "clear / high
+    # contrast / sun" at evs_cap 27 are diffuse).
+    #
+    # "peak/mean" below is the upper hemisphere's peak luminance over its mean:
+    # a sun disc runs hundreds to tens of thousands, an overcast sky under ~40.
+    "hdri_sun": [
+        "bloem_train_track_clear_4k.exr",   # 75798
+        "stream_4k.exr",                    #  2019
+        "charolettenbrunn_park_4k.exr",     #  1952
+        "emmarentia_4k.exr",                #  1780
+        "garden_nook_4k.exr",               #   272
     ],
+    "hdri_hazy": [
+        "lakeside_4k.exr",
+        "je_gray_02_4k.exr",
+        "bloem_field_sunrise_4k.exr",
+        "alps_field_4k.exr",
+    ],
+    "hdri_diffuse": [
+        "flower_hillside_4k.exr",
+        "autumn_hill_view_4k.exr",
+        "meadow_2_4k.exr",
+        "dry_orchard_meadow_4k.exr",
+        "wildflower_field_4k.exr",
+        "sunflowers_4k.exr",
+        "resting_place_4k.exr",
+        "dreifaltigkeitsberg_4k.exr",
+        "hilly_terrain_01_4k.exr",
+        "sunny_rose_garden_4k.exr",
+        "evening_meadow_4k.exr",
+        "horn-koppe_spring_4k.exr",
+        "killesberg_park_4k.exr",
+        "river_alcove_4k.exr",
+        "cloudy_netted_nursery_4k.exr",
+        "farmland_overcast_4k.exr",
+        "bryanston_park_sunrise_4k.exr",
+    ],
+    # diffuse | sun | mixed. Before the sun probes were added the pool held
+    # exactly one, drawn 1 frame in 21, so a detector for the sunlit pruning
+    # domain had effectively never seen direct light.
+    "lighting": "mixed",
+    # Blender 4.2 defaults to the AgX view transform, which rolls highlights off
+    # smoothly and never reaches 255. Measured against the real evaluation
+    # tiles, 9.4% of their pixels are clipped past 250 while our renders clipped
+    # exactly 0.00% -- a real camera saturates constantly on sunlit white
+    # petals, and at a 27 px blossom a blown white blob is much of what a real
+    # flower looks like. "Standard" clips the way a camera does.
+    "view_transform": "Standard",
+    # Cameras do not hold one exposure across a field either; this jitters it so
+    # some frames blow out more than others, the way an auto-exposing camera
+    # does as it pans across sky and canopy.
+    # Calibrated against the real evaluation tiles (mean L 145.4, 9.56% of
+    # pixels clipped past 250) by re-exposing 120 already-rendered tiles offline
+    # and measuring, rather than from a two- or three-pose probe. Those small
+    # probes were badly unrepresentative -- one reported 53% clipping at an
+    # exposure where the true figure over 120 tiles is under 1% -- because
+    # sky-to-sky variance across the pool swamps a sample that size.
+    #
+    # Measured over 120 tiles, relative to a -0.8 EV render: +2.0 EV gives
+    # L 135 / 8.4% clipped, +2.2 gives L 143 / 9.3%, +2.4 gives L 150 / 10.3%.
+    # Brightness and clipping rise together and both hit target at +2.2, so an
+    # earlier conclusion that the two could not be matched at once was an
+    # artefact of the bad probe, not a property of the renderer.
+    "exposure_range": (1.0, 1.8),
     "render_engine": "CYCLES",
-    "samples": 128,
+    "samples": 64,
     "use_denoising": True,
     "enable_distance": True,
 }
+
+# The project targets two real camera domains, and they do not agree on what a
+# label looks like. Measured on the annotations themselves -- 331 instances in
+# 20 ZED frames at 1920x1200, 1166 instances in 4 Basler frames at 4608x5328:
+#
+#                        ZED      Basler
+#   density           7.2 /MP    11.9 /MP
+#   area p50            744 px      746 px
+#   single-piece         95.5%       83.0%
+#   fragments MAX            3           6
+#   smallest satellite   23 px       11 px
+#
+# Flower pixel size is the same in both, which is why one render resolution
+# serves them. Everything else differs: Basler resolves the leaf-occlusion gaps
+# that ZED's lower resolution blurs shut, so its hand labels genuinely come
+# apart into more pieces and smaller specks. Tuning one dataset to sit between
+# the two produces masks that match neither, and the thresholds below were
+# previously ZED's while the evaluation ran against Basler tiles.
+#
+# So a scenario switches the mask convention and the sky together, because the
+# camera that determines one determines the other.
+SCENARIOS = {
+    "zed": {
+        "max_mask_fragments": 3,
+        "mask_min_satellite_px": 20,
+        "lighting": "sun",
+    },
+    "basler": {
+        "max_mask_fragments": 6,
+        "mask_min_satellite_px": 10,
+        "lighting": "diffuse",
+    },
+}
+
+
+
+def _parse_args():
+    """Parse optional command-line overrides passed after '--' in blenderproc run."""
+    try:
+        sep = sys.argv.index("--")
+        script_args = sys.argv[sep + 1:]
+    except ValueError:
+        # BlenderProc doesn't keep '--' in sys.argv; fall back to all args.
+        script_args = sys.argv[1:]
+
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--orchard",    default=None)
+    parser.add_argument("--output",     default=None)
+    parser.add_argument("--num-images", type=int, default=None)
+    parser.add_argument(
+        "--seed", type=int, default=None,
+        help="Seed camera poses, tile selection and HDRI choice. Two runs with "
+             "the same seed see the orchard from identical viewpoints, which is "
+             "what makes an A/B between two orchards a controlled comparison "
+             "rather than two different samples of the canopy.",
+    )
+    parser.add_argument(
+        "--orbit", action="store_true", default=False,
+        help="360° azimuth orbit around the target tree (use for single-tree orchards)",
+    )
+    parser.add_argument(
+        "--raw-masks", action="store_true", default=False,
+        help="Skip the mask reshaping and the tile-edge/speck filters, writing "
+             "the renderer's pixel-exact masks. Used to iterate on the "
+             "reshaping parameters offline instead of re-rendering for each "
+             "candidate: render once with this, then apply candidates to the "
+             "saved masks.",
+    )
+    parser.add_argument(
+        "--exposure", type=float, default=None,
+        help="Fixed exposure in EV, overriding the jitter range. Used to "
+             "calibrate against the real tiles' clipping rate before a build.",
+    )
+    parser.add_argument(
+        "--scenario", default=None, choices=sorted(SCENARIOS),
+        help="Which real camera domain to build for. Sets the mask convention "
+             "and the sky pool together: 'zed' caps masks at 3 pieces with a "
+             "20px speck floor under sunlit skies, 'basler' at 6 pieces with a "
+             "10px floor under overcast ones. Both are measured from the "
+             "respective hand labels. Without this the defaults are ZED's, "
+             "which is wrong for a Basler evaluation. An explicit --lighting "
+             "or --raw-masks still overrides what the scenario sets.",
+    )
+    parser.add_argument(
+        "--lighting", default=None, choices=["diffuse", "sun", "mixed"],
+        help="Which sky to light the renders with. 'diffuse' matches the "
+             "overcast Basler mapping images, 'sun' the sunlit ZED pruning "
+             "images, 'mixed' draws from both.",
+    )
+    parser.add_argument(
+        "--hdri", default=None,
+        help="Fixed HDRI filename to use for all poses (default: random from pool).",
+    )
+    parser.add_argument(
+        "--transparent-bg", action="store_true", default=False,
+        help="Render with transparent sky (alpha=0 where HDRI is). For later "
+             "compositing over real background patches.",
+    )
+    args, _ = parser.parse_known_args(script_args)
+
+    if args.orchard:
+        CONFIG["orchard_file"] = args.orchard
+    if args.output:
+        CONFIG["output_dir"] = args.output
+    if args.num_images is not None:
+        CONFIG["num_images"] = args.num_images
+    CONFIG["orbit"] = args.orbit
+    CONFIG["seed"] = args.seed
+    CONFIG["scenario"] = args.scenario
+    if args.scenario:
+        CONFIG.update(SCENARIOS[args.scenario])
+    if args.lighting:
+        CONFIG["lighting"] = args.lighting
+    if args.raw_masks:
+        CONFIG["mask_close_frac"] = 0.0
+        CONFIG["mask_min_satellite_px"] = 0
+        CONFIG["max_mask_fragments"] = 0
+        CONFIG["drop_border_instances"] = False
+        CONFIG["min_instance_area_px"] = 12
+    if args.exposure is not None:
+        CONFIG["exposure_range"] = (args.exposure, args.exposure)
+    CONFIG["fixed_hdri"] = args.hdri
+    CONFIG["transparent_bg"] = args.transparent_bg
+
+
+_parse_args()
 
 
 def init_blenderproc():
@@ -121,10 +340,51 @@ def setup_rendering():
         cam.clip_start = 100.0    # 10cm
         cam.clip_end = 50000.0    # 50m
 
+    # Transparent film: sky (HDRI) is rendered with alpha=0. Lighting from the
+    # HDRI still drives shading, but the visible "world" can be composited over
+    # a real-image background later.
+    if CONFIG.get("transparent_bg"):
+        bpy.context.scene.render.film_transparent = True
+        bpy.context.scene.render.image_settings.color_mode = "RGBA"
+        print("  ✓ Transparent background enabled (RGBA output)")
+
     print(f"✓ Rendering configured: {CONFIG['render_engine']}")
     print(f"  Full virtual resolution: {full_width}x{full_height}")
     print(f"  Tile size: {CONFIG['tile_size']}x{CONFIG['tile_size']}")
     print(f"  Samples: {CONFIG['samples']}")
+    print(
+        f"  Scenario: {CONFIG.get('scenario') or 'none (defaults)'}"
+        f" | masks <= {CONFIG['max_mask_fragments']} pieces,"
+        f" specks >= {CONFIG['mask_min_satellite_px']}px,"
+        f" sky {CONFIG['lighting']}",
+    )
+
+
+# Mean luminance of each probe's upper hemisphere, measured once. These span
+# 0.050 to 0.184 -- a 3.7x range -- because a sky with a sun concentrates its
+# energy in a disc a few pixels across and carries less ambient than an evenly
+# bright overcast one. Rendering them all at one exposure therefore under- or
+# over-exposes most of them: the sun pool came out at mean L 62 where the
+# diffuse pool sat at 140. Scaling world strength to equalise ambient is what
+# lets a single exposure serve both, and it preserves each sun's intensity
+# *relative* to its own sky, which is what actually clips highlights.
+HDRI_SKY_MEAN = {
+    "je_gray_02_4k.exr": 0.0499, "stream_4k.exr": 0.0511,
+    "wildflower_field_4k.exr": 0.0538, "hilly_terrain_01_4k.exr": 0.0564,
+    "killesberg_park_4k.exr": 0.0669, "garden_nook_4k.exr": 0.0791,
+    "farmland_overcast_4k.exr": 0.0837, "evening_meadow_4k.exr": 0.0856,
+    "flower_hillside_4k.exr": 0.0857, "emmarentia_4k.exr": 0.0890,
+    "bloem_field_sunrise_4k.exr": 0.0898, "horn-koppe_spring_4k.exr": 0.0905,
+    "bryanston_park_sunrise_4k.exr": 0.1027, "dry_orchard_meadow_4k.exr": 0.1027,
+    "meadow_2_4k.exr": 0.1036, "autumn_hill_view_4k.exr": 0.1074,
+    "resting_place_4k.exr": 0.1159, "bloem_train_track_clear_4k.exr": 0.1159,
+    "lakeside_4k.exr": 0.1172, "river_alcove_4k.exr": 0.1244,
+    "charolettenbrunn_park_4k.exr": 0.1264, "sunflowers_4k.exr": 0.1315,
+    "cloudy_netted_nursery_4k.exr": 0.1515, "alps_field_4k.exr": 0.1562,
+    "dreifaltigkeitsberg_4k.exr": 0.1675, "sunny_rose_garden_4k.exr": 0.1841,
+}
+# Roughly the median of the pool, so most skies keep a strength near 1.0.
+TARGET_SKY_MEAN = 0.105
 
 
 def setup_hdri(hdri_filename):
@@ -135,26 +395,43 @@ def setup_hdri(hdri_filename):
         print(f"  ⚠️  HDRI not found: {hdri_path}")
         return False
 
-    bproc.world.set_world_background_hdr_img(str(hdri_path))
-    print(f"  ✓ HDRI: {hdri_filename}")
+    strength = 1.0
+    mean = HDRI_SKY_MEAN.get(hdri_filename)
+    if mean:
+        strength = TARGET_SKY_MEAN / mean
+    bproc.world.set_world_background_hdr_img(str(hdri_path), strength=strength)
+    print(f"  ✓ HDRI: {hdri_filename} (strength {strength:.2f})")
     return True
 
 
-def get_camera_pose_realistic(tree_position: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def get_camera_pose_realistic(
+    tree_position: np.ndarray,
+    pose_idx: int = 0,
+    num_poses: int = 1,
+) -> tuple[np.ndarray, np.ndarray]:
     """Return a randomized camera pose facing the given tree position.
 
-    Simulates a robot navigating between orchard rows: camera stays roughly
-    perpendicular to the row with small lateral and angular variations.
-    Assumes trees run along the X-axis with rows along the Y-axis.
+    Default: row-perpendicular placement (camera on negative-Y side with small
+    lateral offset) — correct for multi-row orchards.
+    With --orbit: stratified 360° azimuth — the full circle is divided into
+    num_poses equal sectors and pose_idx selects which sector to sample from,
+    guaranteeing even angular coverage.
+    Distance and height always drawn from CONFIG ranges.
     """
     distance = random.uniform(*CONFIG["camera_distance_range"])
     height = random.uniform(*CONFIG["camera_height_range"])
-    lateral_offset = random.uniform(-500.0, 500.0)  # ±50cm along row
 
-    cam_x = tree_position[0] + lateral_offset
-    cam_y = tree_position[1] - distance
+    if CONFIG.get("orbit"):
+        sector = 2 * math.pi / max(num_poses, 1)
+        azimuth = random.uniform(pose_idx * sector, (pose_idx + 1) * sector)
+        cam_x = tree_position[0] + distance * math.sin(azimuth)
+        cam_y = tree_position[1] - distance * math.cos(azimuth)
+    else:
+        lateral_offset = random.uniform(-500.0, 500.0)
+        cam_x = tree_position[0] + lateral_offset
+        cam_y = tree_position[1] - distance
+
     cam_z = height
-
     location = np.array([cam_x, cam_y, cam_z])
 
     target_height = random.uniform(1000.0, 1500.0)
@@ -496,17 +773,28 @@ def join_all_flower_petals():
 
     flower_map = {}  # flower_empty.name -> joined MeshObject
 
+    # Placed flowers are named Flower_C<cluster>_<K|S>...; the Flower_NNN
+    # empties in the FlowerVariants collection are the library each placement
+    # was copied from. That collection is excluded from the view layer so the
+    # variants never render, but joining them anyway would put unrenderable
+    # objects in flower_map and let a variant name leak into the annotations.
     flower_empties = [
         obj
         for obj in bpy.data.objects
-        if obj.name.startswith("Flower_") and obj.type == "EMPTY"
+        if obj.name.startswith("Flower_C") and obj.type == "EMPTY"
     ]
 
     print(f"\n  Joining petals for {len(flower_empties)} flowers...")
 
     for flower_empty in flower_empties:
+        # Everything except the pedicel (flower stem) is included in the mask:
+        # petals, sepals, receptacle, stamens. This matches the real-image
+        # convention where only the visible flower head is labelled (not the
+        # connecting stem to the branch). Object names follow the pattern
+        # "Flower_NNN_<Part>[_idx]".
         petal_meshes = [
-            child for child in flower_empty.children if child.type == "MESH"
+            child for child in flower_empty.children
+            if child.type == "MESH" and "_Pedicel" not in child.name
         ]
 
         if not petal_meshes:
@@ -560,11 +848,270 @@ def set_flowers_to_annotate(flower_empties_to_annotate, flower_map):
     return annotated_count
 
 
+def _disk(radius):
+    """Boolean disk structuring element of the given pixel radius."""
+    import numpy as np
+
+    span = np.arange(-radius, radius + 1)
+    y, x = np.meshgrid(span, span, indexing="ij")
+    return (x * x + y * y) <= radius * radius
+
+
+def _reshape_mask(mask, close_frac, radius_limits, min_satellite_px):
+    """Turn a pixel-exact render mask into the shape a human would have drawn.
+
+    The renderer reports exactly the pixels of the blossom that reached the
+    camera, so a flower seen through foliage comes back as several crescents
+    with leaf-shaped bites out of it. Three operations close the gap to the
+    hand-drawn convention, in order:
+
+    1. A small morphological closing. The radius scales with sqrt(area)
+       because "narrow enough to ignore" is relative to how big the blossom
+       looks, and it is capped at 2 px: an apple blossom is genuinely a
+       five-pointed star (solidity 0.70 measured on our own unoccluded
+       renders), and the real labels are not rounder than the flower for any
+       reason the mask logic should imitate. Larger radii were tested and
+       reach far enough sideways to merge a mask with the blossom next to it.
+    2. Interior holes are filled. A twig crossing the middle of a flower
+       leaves a hole no annotator would have drawn around.
+    3. Satellite pieces below an absolute pixel count are dropped -- slivers
+       seen through a leaf gap. See the config note on why this is absolute.
+
+    What this deliberately does NOT do is bridge a blossom that a branch has
+    genuinely cut in two. It was tried: the justification was that real masks
+    average 0.92 solidity and so must be drawn over occluders. That inference
+    was wrong. Our own unoccluded buds measure 0.89 and open flowers 0.70, so
+    the real figure is explained by that set being bud-heavy and only lightly
+    occluded (7 flowers per megapixel against 27 here), with no drawing-over
+    involved. The direct check agrees: of 331 real instances exactly one was
+    left split with its largest piece under half the mask, so when a human met
+    a flower cut in two, they labelled it cut in two. Masks that stay split
+    are left split; the tile filter removes the ones that shatter.
+    """
+    import numpy as np
+    from scipy import ndimage
+
+    area = int(mask.sum())
+    if area == 0:
+        return mask
+
+    low, high = radius_limits
+    radius = int(np.clip(round(close_frac * np.sqrt(area)), low, high))
+    reshaped = ndimage.binary_closing(mask, _disk(radius)) if radius >= 1 else mask.copy()
+    reshaped = ndimage.binary_fill_holes(reshaped)
+
+    return _drop_satellites(reshaped, min_satellite_px)
+
+
+def _drop_satellites(mask, min_px):
+    """Remove disconnected pieces smaller than `min_px`, keeping the largest."""
+    import numpy as np
+    from scipy import ndimage
+
+    if min_px <= 0:
+        return mask
+    labels, count = ndimage.label(mask)
+    if count <= 1:
+        return mask
+    sizes = ndimage.sum(mask, labels, range(1, count + 1))
+    biggest = 1 + int(np.argmax(sizes))
+    out = mask.copy()
+    for piece, size in enumerate(sizes, start=1):
+        if piece != biggest and size < min_px:
+            out[labels == piece] = False
+    return out
+
+
+def _count_fragments(mask, min_piece_px=4):
+    """Number of disconnected pieces, ignoring single stray pixels."""
+    import numpy as np
+    from scipy import ndimage
+
+    labels, count = ndimage.label(mask)
+    if count == 0:
+        return 0
+    sizes = ndimage.sum(mask, labels, range(1, count + 1))
+    return int((sizes >= min_piece_px).sum())
+
+
+def _touches_border(mask):
+    """True if the mask reaches any edge of the tile."""
+    return bool(
+        mask[0, :].any() or mask[-1, :].any() or mask[:, 0].any() or mask[:, -1].any(),
+    )
+
+
+def harmonize_annotations(data, config):
+    """Bring the rendered instance masks in line with the real annotation convention.
+
+    A detector trained on masks that mean something different from the ones it
+    is scored against loses recall for reasons no amount of texture work will
+    fix, so this is applied before the COCO writer ever sees the data. Four
+    differences were measured between the rendered segmaps and the two
+    hand-annotated sets (Basler 4608x5328 and ZED 1920x1200):
+
+    * **Class name.** The writer names the category after the first object
+      carrying that category_id, which is why the earlier datasets are all
+      labelled `Flower_0NN_Pedicel.00N` while both real files say
+      `appleflower`. Renaming makes the two label spaces identical so they can
+      be mixed or swapped without a mapping.
+    * **Tile strips.** Blossoms sliced by a tile boundary have a 90th-percentile
+      elongation of 7.85 against 1.66 for the real data. No full-image
+      annotation contains such a shape. Only the slivers go, though: a sliced
+      piece of at least `min_border_area_px` is kept, because deleting it
+      would leave flower pixels with no label over them in the very tile that
+      shows them, and an unlabelled flower costs more than a strip-shaped
+      mask.
+    * **Specks.** Tiling and occlusion leave instances of a few dozen pixels
+      that nobody labels by hand.
+    * **Fragmentation.** Half the rendered masks arrive in several disconnected
+      pieces; see `_reshape_mask`. Those that shatter into more pieces than the
+      real labels ever show take their whole tile out of the dataset, rather
+      than being repaired into a shape the renderer never saw. Dropping the
+      tile is what makes this safe: deleting just the instance would leave a
+      white, flower-shaped region with no annotation over it, and an
+      unlabelled flower is worse for training than a ragged mask -- it teaches
+      the RPN and the classifier to call a real blossom background, whereas a
+      ragged mask only degrades the mask head on an instance still found.
+
+    Both the segmaps and the attribute maps are updated in place. Demoting an
+    instance to category_id 0 is what the writer reads as background, so its
+    pixels do not need to be cleared.
+    """
+    import numpy as np
+
+    segmaps = data["instance_segmaps"]
+    attr_maps = data["instance_attribute_maps"]
+
+    min_area = config["min_instance_area_px"]
+    close_frac = config["mask_close_frac"]
+    radius_limits = config["mask_close_radius_limits"]
+    min_satellite = config["mask_min_satellite_px"]
+    max_fragments = config["max_mask_fragments"]
+    drop_border = config["drop_border_instances"]
+    min_border_area = config.get("min_border_area_px", min_area)
+    class_name = config["annotation_class_name"]
+
+    kept = dropped_small = dropped_border = reshaped_count = 0
+    shattered_frames = []
+
+    for frame, (segmap, attrs) in enumerate(zip(segmaps, attr_maps)):
+        segmap = np.asarray(segmap)
+        segmaps[frame] = segmap
+
+        flowers = [a for a in attrs if a.get("category_id") == 1]
+        # Pixels owned by another annotated flower are off limits, so closing
+        # one mask can never eat into its neighbour.
+        owned = np.isin(segmap, [a["idx"] for a in flowers])
+
+        for attr in flowers:
+            mask = segmap == attr["idx"]
+            if not mask.any():
+                attr["category_id"] = 0
+                dropped_small += 1
+                continue
+
+            # Border status is read before reshaping, off the rendered mask:
+            # closing can only grow a mask, so a piece that reaches the edge
+            # afterwards may never have been sliced.
+            at_border = drop_border and _touches_border(mask)
+
+            reshaped = _reshape_mask(mask, close_frac, radius_limits, min_satellite)
+            gained = reshaped & ~owned
+            lost = mask & ~reshaped
+            if gained.any() or lost.any():
+                segmap[gained] = attr["idx"]
+                segmap[lost] = 0
+                owned |= gained
+                reshaped_count += 1
+                mask = (segmap == attr["idx"])
+
+            # The satellite filter inside _reshape_mask runs before ownership
+            # is applied. A bridge that crosses a neighbouring flower is only
+            # partly granted, which can leave a sliver in the final mask that
+            # the filter never saw -- the first run of this produced a 10 px
+            # piece under a 20 px threshold. Re-run it on what was actually
+            # written, which is the mask the COCO file will carry.
+            cleaned = _drop_satellites(mask, min_satellite)
+            stripped = mask & ~cleaned
+            if stripped.any():
+                segmap[stripped] = 0
+                mask = cleaned
+
+            floor = min_border_area if at_border else min_area
+            if mask.sum() < floor:
+                attr["category_id"] = 0
+                if at_border:
+                    dropped_border += 1
+                else:
+                    dropped_small += 1
+            else:
+                attr["name"] = class_name
+                kept += 1
+                if max_fragments and _count_fragments(mask) > max_fragments:
+                    shattered_frames.append(frame)
+
+    dropped_shattered = 0
+    if shattered_frames:
+        dropped_shattered = _drop_frames(data, set(shattered_frames), class_name)
+        kept -= dropped_shattered
+
+    total = kept + dropped_small + dropped_border + dropped_shattered
+    print(
+        f"  Annotation harmonisation: kept {kept} of {total} instances "
+        f"(dropped {dropped_border} tile-edge slivers under {min_border_area}px, "
+        f"{dropped_small} under {min_area}px); reshaped {reshaped_count}; "
+        f"class -> '{class_name}'",
+    )
+    if shattered_frames:
+        print(
+            f"  Dropped {len(set(shattered_frames))} tiles holding a mask in "
+            f"more than {max_fragments} pieces, taking {dropped_shattered} "
+            f"instances with them; {len(data['instance_segmaps'])} tiles remain",
+        )
+    return kept
+
+
+def _drop_frames(data, frames, class_name):
+    """Remove whole tiles from every parallel list in `data`.
+
+    The lists are index-aligned -- colors[i] is the image that segmap[i]
+    annotates -- so a frame has to leave all of them together or the COCO
+    writer pairs an image with another tile's masks.
+    """
+    reference = len(data["instance_segmaps"])
+    survivors = [i for i in range(reference) if i not in frames]
+
+    lost = 0
+    for frame in frames:
+        lost += sum(
+            1 for attr in data["instance_attribute_maps"][frame]
+            if attr.get("category_id") == 1 and attr.get("name") == class_name
+        )
+
+    for key, value in data.items():
+        if isinstance(value, list) and len(value) == reference:
+            data[key] = [value[i] for i in survivors]
+
+    return lost
+
+
 def generate_dataset():
     """Run the full tiled dataset generation workflow."""
     print("\n" + "=" * 70)
     print("BLENDERPROC DATASET GENERATION")
     print("=" * 70)
+
+    # Camera poses, which tiles get kept and the HDRI pick all come from the
+    # module-level `random`, so seeding it here is what lets two orchards be
+    # rendered from the same viewpoints. Without it an A/B between two versions
+    # of the geometry compares two different samples of the canopy, and
+    # differences of a few percent in the mask statistics mean nothing.
+    seed = CONFIG.get("seed")
+    if seed is not None:
+        random.seed(seed)
+        np.random.seed(seed)
+        print(f"  Seeded camera poses / tile selection / HDRI with {seed}")
     print("Orchard-aware, occlusion-aware instance segmentation")
     print("=" * 70 + "\n")
 
@@ -576,7 +1123,19 @@ def generate_dataset():
 
     flower_map = join_all_flower_petals()
 
-    hdri_files = CONFIG["hdri_files"]
+    # Pick the sky pool that matches the domain being rendered for. The old
+    # flat "hdri_files" list is kept as the fallback so an older config still
+    # runs, but it mixes both conditions and matches neither camera.
+    lighting = CONFIG.get("lighting", "mixed")
+    if lighting == "diffuse":
+        hdri_files = CONFIG["hdri_diffuse"]
+    elif lighting == "sun":
+        hdri_files = CONFIG["hdri_sun"] + CONFIG["hdri_hazy"]
+    else:
+        hdri_files = (
+            CONFIG["hdri_diffuse"] + CONFIG["hdri_hazy"] + CONFIG["hdri_sun"]
+        )
+    print(f"  Lighting: {lighting} ({len(hdri_files)} skies)")
 
     bproc.renderer.enable_segmentation_output(
         map_by=["category_id", "instance", "name"],
@@ -606,12 +1165,15 @@ def generate_dataset():
     }
 
     total_tiles_rendered = 0
+    skipped_tiles = []
 
     for pose_idx in range(CONFIG["num_images"]):
         tree_idx = pose_idx % len(trees)
         tree = trees[tree_idx]
 
-        location, rotation = get_camera_pose_realistic(tree["position"])
+        location, rotation = get_camera_pose_realistic(
+            tree["position"], pose_idx=pose_idx, num_poses=CONFIG["num_images"],
+        )
 
         print(f"\n  Camera pose {pose_idx + 1}/{CONFIG['num_images']}:")
         print(
@@ -622,7 +1184,9 @@ def generate_dataset():
 
         closest_row_flowers = get_closest_row_flowers(location, all_flowers, trees)
 
-        hdri = random.choice(hdri_files)
+        hdri = CONFIG.get("fixed_hdri") or random.choice(hdri_files)
+        scene.view_settings.view_transform = CONFIG["view_transform"]
+        scene.view_settings.exposure = random.uniform(*CONFIG["exposure_range"])
         setup_hdri(hdri)
 
         cam2world = bproc.math.build_transformation_mat(location, rotation)
@@ -652,7 +1216,23 @@ def generate_dataset():
         ) in enumerate(tiles_with_flowers):
             setup_camera_for_tile(x_start, y_start, x_end, y_end)
 
-            tile_data = bproc.renderer.render()
+            # BlenderProc's segmap post-processing fails on a tile holding no
+            # annotated geometry -- segmentation_mapping tests
+            # `obj.pass_index in object_ids` and raises
+            #   ValueError: input operand has more dimensions than allowed by
+            #   the axis remapping
+            # when object_ids comes back the wrong shape. The empty tiles this
+            # script injects on purpose are exactly that case, and they are
+            # appended last, so the failure lands near the end of a pose: the
+            # zed/procedural build died at pose 45 of 140 having rendered
+            # ~1500 tiles. One lost tile out of thousands costs nothing next to
+            # losing the build, so the tile is skipped and counted.
+            try:
+                tile_data = bproc.renderer.render()
+            except ValueError as exc:
+                skipped_tiles.append((pose_idx, tile_idx, str(exc)))
+                print(f"      Skipped tile {tile_idx} of pose {pose_idx}: {exc}")
+                continue
 
             if DEBUG:
                 print(f"      DEBUG: Render output keys: {list(tile_data.keys())}")
@@ -717,20 +1297,6 @@ def generate_dataset():
 
     import json
 
-    tile_metadata_path = output_dir / "tile_metadata.json"
-    with open(tile_metadata_path, "w") as f:
-        json.dump(
-            {
-                "full_resolution": CONFIG["full_resolution"],
-                "tile_size": CONFIG["tile_size"],
-                "tile_overlap": CONFIG["tile_overlap"],
-                "tiles": all_data["tile_metadata"],
-            },
-            f,
-            indent=2,
-        )
-    print(f"  Saved tile metadata: {tile_metadata_path}")
-
     if CONFIG["enable_distance"] and data["distance"]:
         distance_dir = output_dir / "distance"
         distance_dir.mkdir(exist_ok=True)
@@ -781,9 +1347,45 @@ def generate_dataset():
         Image.fromarray(category_segmap).save(str(output_dir / "debug_segmap_by_category.png"))
         print(f"  Saved category segmentation map: {output_dir}/debug_segmap_by_category.png")
 
+    if skipped_tiles:
+        print(
+            f"  {len(skipped_tiles)} tiles skipped on render errors "
+            f"(poses {sorted({p for p, _, _ in skipped_tiles})})",
+        )
+
     print(f"  Writing COCO annotations for {len(data['instance_segmaps'])} frames")
     if data["instance_attribute_maps"]:
         print(f"  Sample attrs: {data['instance_attribute_maps'][0][:3]}")
+
+    harmonize_annotations(data, CONFIG)
+
+    # Written after harmonisation, not before: dropping a shattered tile removes
+    # it from every parallel list in `data`, including tile_metadata, and
+    # build_ab_batch matches the two positionally to recover which pose each
+    # tile came from. Saving the pre-drop list left 1520 records against 690
+    # COCO images, which that script refuses outright.
+    tile_metadata_path = output_dir / "tile_metadata.json"
+    with open(tile_metadata_path, "w") as f:
+        json.dump(
+            {
+                "scenario": CONFIG.get("scenario"),
+                "mask_convention": {
+                    "max_mask_fragments": CONFIG["max_mask_fragments"],
+                    "mask_min_satellite_px": CONFIG["mask_min_satellite_px"],
+                    "min_instance_area_px": CONFIG["min_instance_area_px"],
+                    "min_border_area_px": CONFIG.get("min_border_area_px"),
+                    "lighting": CONFIG["lighting"],
+                },
+                "full_resolution": CONFIG["full_resolution"],
+                "tile_size": CONFIG["tile_size"],
+                "tile_overlap": CONFIG["tile_overlap"],
+                "tiles": all_data["tile_metadata"],
+            },
+            f,
+            indent=2,
+        )
+    print(f"  Saved tile metadata: {tile_metadata_path} "
+          f"({len(all_data['tile_metadata'])} tiles)")
 
     # bproc COCO writer requires frame_start/frame_end to match the data length.
     scene.frame_start = 0
