@@ -47,6 +47,19 @@ CONFIG = {
     "sensor_height": 11.53,  # mm
     "camera_distance_range": (2500.0, 4000.0),  # mm to closest tree
     "camera_height_range": (1400.0, 2000.0),    # mm above ground
+    # Where on the tree the camera is pointed. The trees are 2.1 m to 2.9 m
+    # tall, so aiming at 1.0-1.5 m puts the frame on the trunk and the lower
+    # canopy, and with BlenderProc's default 50 mm lens only the top quarter of
+    # the frame is above the horizon -- where the next rows' canopies, 3.5 m
+    # and 7 m back, cover it completely. The result is a render with no sky in
+    # it: measured on the distance pass, 63% of every tile is background past
+    # 10 m, and that background is the HDRI's ground at luminance 60-70, green
+    # in 8-17% of its pixels and bluer than it is red in 0.3%.
+    #
+    # The real Basler frames are the opposite. Their blown-out background sits
+    # in the top five tile rows of ten, 12-28% of it clipped, and is exactly
+    # zero in the bottom five: a photographer shooting blossom against the sky.
+    "aim_height_range": (1000.0, 1500.0),       # mm above ground
     "orbit": False,  # 360° azimuth orbit; use --orbit for single-tree orchards
     "tile_size": 640,
     "tile_overlap": 128,
@@ -287,6 +300,12 @@ def _parse_args():
              "because the exposure of each pose is recorded per tile.",
     )
     parser.add_argument(
+        "--aim-height", type=float, nargs=2, metavar=("MIN", "MAX"), default=None,
+        help="Height range in mm the camera is pointed at, overriding the "
+             "default 1000-1500. Decides how much of the frame sits above the "
+             "canopy, and so how much sky the background holds.",
+    )
+    parser.add_argument(
         "--view-transform", default=None,
         help="Blender view transform, overriding the default 'Standard'. "
              "'Standard' clips hard at 255 and was calibrated to match the "
@@ -364,6 +383,8 @@ def _parse_args():
         CONFIG["exposure_range"] = tuple(args.exposure_range)
     if args.view_transform is not None:
         CONFIG["view_transform"] = args.view_transform
+    if args.aim_height is not None:
+        CONFIG["aim_height_range"] = tuple(args.aim_height)
     CONFIG["fixed_hdri"] = args.hdri
     CONFIG["transparent_bg"] = args.transparent_bg
 
@@ -524,7 +545,7 @@ def get_camera_pose_realistic(
     cam_z = height
     location = np.array([cam_x, cam_y, cam_z])
 
-    target_height = random.uniform(1000.0, 1500.0)
+    target_height = random.uniform(*CONFIG["aim_height_range"])
     target = np.array([tree_position[0], tree_position[1], target_height])
 
     forward = target - location
