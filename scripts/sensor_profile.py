@@ -76,30 +76,40 @@ def luminance(rgb):
     return rgb @ LUMA
 
 
-def shoulder(linear, knee):
-    """Roll highlights off above `knee`, the way a camera's response does.
+def shoulder(linear, knee, white=None):
+    """Roll highlights off above `knee` and clip at `white`, as a camera does.
 
-    The gain-and-lift response is linear, and a linear response cannot hold two
-    things at once that the real tiles hold together: the Basler frames sit at
-    luminance 130 at the median while their blossoms sit at 166, a ratio of 1.7
-    in light-linear terms, where our renders of them sit at 141 and 220, a ratio
-    of 2.7. Scaling to land the median then leaves the flowers 50% too bright,
-    and scaling to land the flowers takes the whole frame down with them. What
-    separates the two is compression above a knee: midtones pass through, and
-    everything brighter is squeezed towards white.
+    The gain-and-lift response is linear, and a linear response cannot hold
+    together two things the real tiles hold together. The Basler frames sit at
+    luminance 130 at the median with their blossoms at 166 -- a ratio of 1.7 in
+    light-linear terms, where our renders of them sit at 141 and 220, a ratio of
+    2.7 -- and at the same time they put 10% of their background at 255 while
+    clipping 0.6% of their blossoms. One gain cannot produce both ratios, and no
+    gain produces the second pair at all.
 
-    Below the knee this is the identity. Above it the curve approaches 1
-    exponentially, so nothing is clipped by the curve itself -- an 8-bit pixel
-    reaches 255 only when the scene is some 3.3x over the knee, which is what
-    puts open sky at 255 while leaving a sunlit petal short of it. `knee = 1`
-    is the identity everywhere, so a fitted knee of 1 means the stage declined
-    to act.
+    Two parameters do. Below `knee` the curve is the identity, so the midtones
+    are whatever the response put there. Between the knee and `white` it eases
+    off quadratically, reaching 1 exactly at `white` with zero slope: that is
+    what holds a sunlit petal below 255. At and above `white` it is 1, so
+    anything that bright -- open sky behind the canopy -- clips hard, which is
+    what the real frames do to their background.
+
+    So `knee` sets how bright the blossoms come out and `white` sets how much
+    of the background blows, and the two can be fitted against those two
+    measurements separately. `knee >= 1` is the identity everywhere, which is
+    how a profile fitted before this stage existed still reproduces exactly,
+    and how the stage reports that it declined to act -- against the ZED
+    camera, whose real petals are brighter than our renders of them, a shoulder
+    can only make the gap worse and the fit leaves it at 1.
     """
     if knee >= 1.0:
         return linear
     out = np.asarray(linear, dtype=np.float32).copy()
+    white = 1.0 if white is None else max(float(white), knee + 1e-6)
+    span = white - knee
     high = out > knee
-    out[high] = 1.0 - (1.0 - knee) * np.exp(-(out[high] - knee) / (1.0 - knee))
+    t = np.clip((out[high] - knee) / span, 0.0, 1.0)
+    out[high] = knee + (1.0 - knee) * (1.0 - (1.0 - t) ** 2)
     return out
 
 
@@ -237,7 +247,9 @@ def apply_profile(array, profile):
     # Backwards compatible: a profile fitted before the shoulder existed has no
     # knee, and 1.0 is the identity, so the four splits already written stay
     # reproducible from their stored profiles.
-    linear = shoulder(np.clip(linear, 0.0, None), profile.get("knee", 1.0))
+    linear = shoulder(
+        np.clip(linear, 0.0, None), profile.get("knee", 1.0), profile.get("white"),
+    )
     rgb = to_srgb(linear)
 
     if profile["sigma"] > 0:
@@ -283,14 +295,16 @@ def fit(real, synthetic, real_masks=None, syn_masks=None, points=(1, 50), passes
         return gain, float(real_lin[0] - gain * out_lin[0])
 
     gain, lift = response_from(syn_points * 255.0)
-    profile = {"gain": gain, "lift": lift, "knee": 1.0, "sigma": 0.0,
-               "noise": 0.0, "quality": None, "seed": 0}
+    profile = {"gain": gain, "lift": lift, "knee": 1.0, "white": 1.0,
+               "sigma": 0.0, "noise": 0.0, "quality": None, "seed": 0}
 
     fit_shoulder = bool(real_masks) and bool(syn_masks)
-    target_petal = (
-        float(np.nanmean([inside(l, m) for l, m in zip(real_lum, real_masks)]))
-        if fit_shoulder else None
-    )
+    target_petal = target_bg_clip = None
+    if fit_shoulder:
+        target_petal = float(np.nanmean(
+            [inside(l, m) for l, m in zip(real_lum, real_masks)]))
+        target_bg_clip = float(np.nanmean(
+            [clip_rate(l, ~m) for l, m in zip(real_lum, real_masks)]))
 
     target_sharp = float(np.mean([sharpness(l) for l in real_lum]))
     target_noise = float(np.mean([noise(l) for l in real_lum]))
@@ -310,15 +324,37 @@ def fit(real, synthetic, real_masks=None, syn_masks=None, points=(1, 50), passes
             for out, mask in zip(chain(trial), syn_masks)
         ]))
 
-    got_sharp = got_noise = got_block = got_petal = None
+    def measured_bg_clip(trial):
+        return float(np.nanmean([
+            clip_rate(luminance(out.astype(np.float32)), ~mask)
+            for out, mask in zip(chain(trial), syn_masks)
+        ]))
+
+    got_sharp = got_noise = got_block = got_petal = got_bg_clip = None
     for index in range(passes):
         # The shoulder, before the stages that measure structure: it moves the
         # highlights, and both the Laplacian variance and the median residual
         # are measured through it.
         if fit_shoulder:
+            # The white point first, and it is genuinely first rather than
+            # merely earlier: a pixel reaches 1 exactly when the light-linear
+            # value reaches `white`, whatever the knee is, so the background's
+            # clipping rate is a function of the white point alone and the two
+            # stages do not interact. The knee is then free to be solved for
+            # the blossoms.
+            #
+            # Bracketed at 1.0 and above, which is where the parameter means
+            # headroom: with `white` above 1 the curve's slope at the knee is
+            # below 1 and highlights compress, which is the camera behaviour
+            # being modelled. Below 1 the same curve steepens into an
+            # expansion and brightens what it was meant to hold down.
+            profile["white"], got_bg_clip = solve(
+                lambda white: measured_bg_clip(dict(profile, knee=0.5, white=white)),
+                target_bg_clip, 1.0, 6.0,
+            )
             profile["knee"], got_petal = solve(
                 lambda knee: measured_petal(dict(profile, knee=knee)),
-                target_petal, 0.05, 1.0,
+                target_petal, 0.05, 0.95,
             )
         # Optics. One bracket spanning both signs: at -2 the unsharp mask is at
         # full strength, at +3 the blur is, and sharpness falls monotonically
@@ -367,7 +403,8 @@ def fit(real, synthetic, real_masks=None, syn_masks=None, points=(1, 50), passes
             "clip_high": float(np.mean([(l >= 250).mean() for l in syn_lum])),
         },
         "fitted": {"sharpness": got_sharp, "noise": got_noise,
-                   "blockiness": got_block, "petal_lum": got_petal},
+                   "blockiness": got_block, "petal_lum": got_petal,
+                   "bg_clip": got_bg_clip},
     }
     if fit_shoulder:
         report["target"].update(
@@ -449,7 +486,7 @@ def main():
     print(f"    response   gain {profile['gain']:.3f}  lift {profile['lift']:+.4f}")
     knee = profile.get("knee", 1.0)
     print(
-        f"    shoulder   knee {knee:.3f}"
+        f"    shoulder   knee {knee:.3f}  white {profile.get('white', 1.0):.3f}"
         + ("  (identity -- the stage declined to act)" if knee >= 1.0 else ""),
     )
     print(f"    optics     sigma {profile['sigma']:+.3f} px"
