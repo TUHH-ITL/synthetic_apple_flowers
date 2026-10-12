@@ -191,6 +191,41 @@ CONFIG = {
 #
 # So a scenario switches the mask convention and the sky together, because the
 # camera that determines one determines the other.
+# The sky is not just the light. It is also most of what the camera sees past
+# the canopy, and the HDRIs' own ground fills our backgrounds with whatever
+# grows in them. Measured per sky over a 70-pose bare-canopy Basler render, the
+# fraction of green-dominant pixels in a tile ranges from 0.013 to 0.498 across
+# the seventeen "diffuse" skies -- a 38x spread set by the sky alone, against a
+# real Basler figure of 0.072. For comparison, hiding every leaf object in the
+# canopy moved the same figure only from 0.426 to 0.260. The background was the
+# larger term all along.
+#
+# Brightness and clipping vary with it, and both matter: picking on greenness
+# alone would take autumn_hill_view (0.013) and horn-koppe_spring (0.055),
+# which blow out 24% and 41% of their pixels against the real tiles' 12%.
+#
+#      veg   lum50    clip   sky                     (real Basler: .072 130 .119)
+#    0.019   148.9  0.0827   killesberg_park          kept
+#    0.032   165.3  0.0300   river_alcove             kept
+#    0.085   162.1  0.0123   dreifaltigkeitsberg      kept
+#    0.109   132.1  0.0565   flower_hillside          kept
+#    0.013   185.3  0.2368   autumn_hill_view         dropped, clips 2x too much
+#    0.055   194.9  0.4093   horn-koppe_spring        dropped, clips 3.4x
+#    0.153+    ...     ...   nine greener skies       dropped, 2-7x too green
+#
+# Four skies is thin for lighting variety, and that is a real cost of this
+# selection rather than a free win. The sun pool is left alone: the ZED frames
+# carry foliage, 0.305 green-dominant, and our ZED renders already sit at
+# 0.281.
+HDRI_POOLS = {
+    "basler": [
+        "killesberg_park_4k.exr",
+        "river_alcove_4k.exr",
+        "dreifaltigkeitsberg_4k.exr",
+        "flower_hillside_4k.exr",
+    ],
+}
+
 SCENARIOS = {
     "zed": {
         "max_mask_fragments": 3,
@@ -201,6 +236,7 @@ SCENARIOS = {
         "max_mask_fragments": 6,
         "mask_min_satellite_px": 10,
         "lighting": "diffuse",
+        "hdri_pool": "basler",
     },
 }
 
@@ -298,6 +334,7 @@ def _parse_args():
         CONFIG.update(SCENARIOS[args.scenario])
     if args.lighting:
         CONFIG["lighting"] = args.lighting
+        CONFIG.pop("hdri_pool", None)
     if args.raw_masks:
         CONFIG["mask_close_frac"] = 0.0
         CONFIG["mask_min_satellite_px"] = 0
@@ -1159,7 +1196,13 @@ def generate_dataset():
     # flat "hdri_files" list is kept as the fallback so an older config still
     # runs, but it mixes both conditions and matches neither camera.
     lighting = CONFIG.get("lighting", "mixed")
-    if lighting == "diffuse":
+    pool = CONFIG.get("hdri_pool")
+    if pool and not CONFIG.get("fixed_hdri"):
+        # A measured pool overrides the lighting category, which only ever
+        # described the light and said nothing about what the sky puts behind
+        # the tree. An explicit --lighting still selects a category instead.
+        hdri_files = HDRI_POOLS[pool]
+    elif lighting == "diffuse":
         hdri_files = CONFIG["hdri_diffuse"]
     elif lighting == "sun":
         hdri_files = CONFIG["hdri_sun"] + CONFIG["hdri_hazy"]
@@ -1167,7 +1210,8 @@ def generate_dataset():
         hdri_files = (
             CONFIG["hdri_diffuse"] + CONFIG["hdri_hazy"] + CONFIG["hdri_sun"]
         )
-    print(f"  Lighting: {lighting} ({len(hdri_files)} skies)")
+    source = f"measured '{pool}' pool" if pool and not CONFIG.get("fixed_hdri") else lighting
+    print(f"  Lighting: {source} ({len(hdri_files)} skies)")
 
     # flower_name carries the placement -- Flower_C<cluster>_<K|S> -- which the
     # object name does not. A placed blossom's child meshes keep the names of
