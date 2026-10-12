@@ -1,0 +1,62 @@
+# SENSOR-PROFILED ON TOP OF THE MEASURED SKY POOL. Both changes at once:
+# the pool fixes the background, the fitted camera response fixes the pixels.
+# Its profile is refitted against the real tiles from these renders, because
+# the pool already brought the median luminance to 130.1 against the real
+# 129.9 -- the 0.68x gain the old profile applied was correcting a brightness
+# error that the sky selection has since removed.
+#
+# MEASURED SKY POOL. Same procedural meshes, same 70 poses, same seed as
+# train_basler_procedural.yaml -- the only change is which HDRIs the renderer
+# may draw from.
+#
+# The Basler scenario previously drew from the 17 skies the classifier called
+# `diffuse`, which describes their light and says nothing about what they put
+# in the background. Measured per sky over a 70-pose render, the fraction of
+# green-dominant background pixels spans 0.013 to 0.498 across that pool: the
+# HDRI's own ground is most of what fills our frames. Real Basler interior
+# tiles sit at 0.072 and are not green at all (mean_r 131.6, mean_g 130.4),
+# because apple blossom precedes leaf-out.
+#
+# Four skies clear both the greenness and the clipping bar. Two others are
+# green enough on their own but blow out 24% and 41% of their pixels against
+# the real 12%, so they are excluded -- selecting on background alone would
+# have traded one domain gap for another.
+#
+# Leaves are left at the scenario default here. Hiding every leaf in the canopy
+# moved greenness 0.426 -> 0.260; changing the sky pool moved it 0.426 -> 0.202
+# with the leaves still in place. Both are available and this run separates
+# them by holding the canopy fixed.
+
+experiment:
+  name: "scen_basler_sky_sensor_train"
+  batch_name: "sbaslerskysensor"
+
+paths:
+  batch_root: "/home/workstation/oskar/synthetic_apple_flowers/data/processed/scen_basler_sky"
+  output_dir: "/home/workstation/oskar/synthetic_apple_flowers/results/scen_basler_sky_sensor/train"
+  pretrained_weights: null
+
+datasets:
+  train: "synthetic_train_sensor"
+  val:   "synthetic_val_sensor"
+
+model:
+  config_file: "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml"
+  num_classes: 1
+
+training:
+  max_iter:          8000
+  warmup_iter:       300
+  batch_size:        8
+  base_lr:           0.0025
+  roi_batch_size:    512
+  weight_decay:      0.0001
+  eval_period:       1000
+  checkpoint_period: 4000
+  solver_steps_ratio: [0.6667, 0.8889]
+  solver_gamma:      0.1
+
+system:
+  device:    "cuda:1"
+  seed:      42
+  use_wandb: false

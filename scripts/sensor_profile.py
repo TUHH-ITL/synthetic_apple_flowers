@@ -54,6 +54,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from pycocotools import mask as maskutil
 from scipy import ndimage
 
 LUMA = np.array([0.2126, 0.7152, 0.0722])
@@ -73,6 +74,33 @@ def to_srgb(linear):
 
 def luminance(rgb):
     return rgb @ LUMA
+
+
+def shoulder(linear, knee):
+    """Roll highlights off above `knee`, the way a camera's response does.
+
+    The gain-and-lift response is linear, and a linear response cannot hold two
+    things at once that the real tiles hold together: the Basler frames sit at
+    luminance 130 at the median while their blossoms sit at 166, a ratio of 1.7
+    in light-linear terms, where our renders of them sit at 141 and 220, a ratio
+    of 2.7. Scaling to land the median then leaves the flowers 50% too bright,
+    and scaling to land the flowers takes the whole frame down with them. What
+    separates the two is compression above a knee: midtones pass through, and
+    everything brighter is squeezed towards white.
+
+    Below the knee this is the identity. Above it the curve approaches 1
+    exponentially, so nothing is clipped by the curve itself -- an 8-bit pixel
+    reaches 255 only when the scene is some 3.3x over the knee, which is what
+    puts open sky at 255 while leaving a sunlit petal short of it. `knee = 1`
+    is the identity everywhere, so a fitted knee of 1 means the stage declined
+    to act.
+    """
+    if knee >= 1.0:
+        return linear
+    out = np.asarray(linear, dtype=np.float32).copy()
+    high = out > knee
+    out[high] = 1.0 - (1.0 - knee) * np.exp(-(out[high] - knee) / (1.0 - knee))
+    return out
 
 
 def sharpness(lum):
@@ -140,6 +168,61 @@ def load(paths, sample, seed):
     return arrays
 
 
+def decode_union(annotations, height, width):
+    """The union of a tile's annotated blossoms, as a boolean mask."""
+    union = np.zeros((height, width), dtype=bool)
+    for annotation in annotations:
+        seg = annotation["segmentation"]
+        if isinstance(seg, list):
+            rle = maskutil.merge(maskutil.frPyObjects(seg, height, width))
+        elif isinstance(seg["counts"], list):
+            rle = maskutil.frPyObjects(seg, height, width)
+        else:
+            rle = seg
+        union |= maskutil.decode(rle).astype(bool)
+    return union
+
+
+def load_with_masks(coco, image_dir, sample, seed):
+    """Load tiles together with their blossom masks.
+
+    The shoulder is fitted on what the pixels inside the masks do, so the two
+    have to travel together: a frame-wide percentile cannot tell a blown
+    blossom from a blown patch of sky, and in these two cameras the difference
+    is the whole story -- the overcast Basler frames clip 10% of their
+    background and 0.6% of their blossoms, the sunlit ZED frames 0.8% of their
+    background and 22% of their blossoms.
+    """
+    by_image = {}
+    for annotation in coco["annotations"]:
+        by_image.setdefault(annotation["image_id"], []).append(annotation)
+    records = [i for i in coco["images"] if i["id"] in by_image]
+    random.Random(seed).shuffle(records)
+
+    arrays, masks = [], []
+    for record in records:
+        if len(arrays) >= sample:
+            break
+        path = Path(image_dir) / Path(record["file_name"]).name
+        if not path.exists():
+            continue
+        array = np.array(Image.open(path).convert("RGB"))
+        mask = decode_union(by_image[record["id"]], array.shape[0], array.shape[1])
+        if not mask.any():
+            continue
+        arrays.append(array)
+        masks.append(mask)
+    return arrays, masks
+
+
+def inside(lum, mask):
+    return float(lum[mask].mean()) if mask.any() else float("nan")
+
+
+def clip_rate(lum, mask):
+    return float((lum[mask] >= 250).mean()) if mask.any() else float("nan")
+
+
 def jpeg_roundtrip(array, quality):
     buffer = io.BytesIO()
     Image.fromarray(array).save(buffer, format="JPEG", quality=quality)
@@ -151,6 +234,10 @@ def apply_profile(array, profile):
     rgb = array.astype(np.float32) / 255.0
     linear = to_linear(rgb)
     linear = profile["gain"] * linear + profile["lift"]
+    # Backwards compatible: a profile fitted before the shoulder existed has no
+    # knee, and 1.0 is the identity, so the four splits already written stay
+    # reproducible from their stored profiles.
+    linear = shoulder(np.clip(linear, 0.0, None), profile.get("knee", 1.0))
     rgb = to_srgb(linear)
 
     if profile["sigma"] > 0:
@@ -172,7 +259,7 @@ def apply_profile(array, profile):
     return out
 
 
-def fit(real, synthetic, points=(1, 50), passes=2):
+def fit(real, synthetic, real_masks=None, syn_masks=None, points=(1, 50), passes=2):
     """Solve the four stages against the real sample, in camera order.
 
     Two passes. The response is solved first because every later measurement
@@ -196,8 +283,14 @@ def fit(real, synthetic, points=(1, 50), passes=2):
         return gain, float(real_lin[0] - gain * out_lin[0])
 
     gain, lift = response_from(syn_points * 255.0)
-    profile = {"gain": gain, "lift": lift, "sigma": 0.0, "noise": 0.0,
-               "quality": None, "seed": 0}
+    profile = {"gain": gain, "lift": lift, "knee": 1.0, "sigma": 0.0,
+               "noise": 0.0, "quality": None, "seed": 0}
+
+    fit_shoulder = bool(real_masks) and bool(syn_masks)
+    target_petal = (
+        float(np.nanmean([inside(l, m) for l, m in zip(real_lum, real_masks)]))
+        if fit_shoulder else None
+    )
 
     target_sharp = float(np.mean([sharpness(l) for l in real_lum]))
     target_noise = float(np.mean([noise(l) for l in real_lum]))
@@ -211,8 +304,22 @@ def fit(real, synthetic, points=(1, 50), passes=2):
             statistic(luminance(out.astype(np.float32))) for out in chain(trial)
         ]))
 
-    got_sharp = got_noise = got_block = None
+    def measured_petal(trial):
+        return float(np.nanmean([
+            inside(luminance(out.astype(np.float32)), mask)
+            for out, mask in zip(chain(trial), syn_masks)
+        ]))
+
+    got_sharp = got_noise = got_block = got_petal = None
     for index in range(passes):
+        # The shoulder, before the stages that measure structure: it moves the
+        # highlights, and both the Laplacian variance and the median residual
+        # are measured through it.
+        if fit_shoulder:
+            profile["knee"], got_petal = solve(
+                lambda knee: measured_petal(dict(profile, knee=knee)),
+                target_petal, 0.05, 1.0,
+            )
         # Optics. One bracket spanning both signs: at -2 the unsharp mask is at
         # full strength, at +3 the blur is, and sharpness falls monotonically
         # across the whole range through the identity at zero.
@@ -259,14 +366,34 @@ def fit(real, synthetic, points=(1, 50), passes=2):
             "blockiness": float(np.mean([blockiness(l) for l in syn_lum])),
             "clip_high": float(np.mean([(l >= 250).mean() for l in syn_lum])),
         },
-        "fitted": {"sharpness": got_sharp, "noise": got_noise, "blockiness": got_block},
+        "fitted": {"sharpness": got_sharp, "noise": got_noise,
+                   "blockiness": got_block, "petal_lum": got_petal},
     }
+    if fit_shoulder:
+        report["target"].update(
+            petal_lum=target_petal,
+            petal_clip=float(np.nanmean([clip_rate(l, m) for l, m in zip(real_lum, real_masks)])),
+            bg_clip=float(np.nanmean([clip_rate(l, ~m) for l, m in zip(real_lum, real_masks)])),
+        )
+        report["before"].update(
+            petal_lum=float(np.nanmean([inside(l, m) for l, m in zip(syn_lum, syn_masks)])),
+            petal_clip=float(np.nanmean([clip_rate(l, m) for l, m in zip(syn_lum, syn_masks)])),
+            bg_clip=float(np.nanmean([clip_rate(l, ~m) for l, m in zip(syn_lum, syn_masks)])),
+        )
     return profile, report, None
 
 
-def measure_all(arrays):
+def measure_all(arrays, masks=None):
     lums = [luminance(a.astype(np.float32)) for a in arrays]
+    extra = {}
+    if masks:
+        extra = {
+            "petal_lum": float(np.nanmean([inside(l, m) for l, m in zip(lums, masks)])),
+            "petal_clip": float(np.nanmean([clip_rate(l, m) for l, m in zip(lums, masks)])),
+            "bg_clip": float(np.nanmean([clip_rate(l, ~m) for l, m in zip(lums, masks)])),
+        }
     return {
+        **extra,
         "lum_p50_sd": float(np.std([np.percentile(l, 50) for l in lums])),
         "lum_p1": float(np.mean([np.percentile(l, 1) for l in lums])),
         "lum_p50": float(np.mean([np.percentile(l, 50) for l in lums])),
@@ -291,40 +418,52 @@ def main():
     parser.add_argument("--fit-only", action="store_true",
                         help="fit and report without writing the transformed tiles")
     parser.add_argument("--profile-out", default=None)
+    parser.add_argument(
+        "--no-shoulder", action="store_true", default=False,
+        help="Fit the response as a pure gain and lift, without the highlight "
+             "shoulder. What the profiles written before the shoulder existed "
+             "did, kept so they can be reproduced.",
+    )
     args = parser.parse_args()
 
     real_coco = json.loads(Path(args.real_annotations).read_text())
-    real_paths = [
-        Path(args.real_images) / Path(i["file_name"]).name for i in real_coco["images"]
-    ]
-    real_paths = [p for p in real_paths if p.exists()]
-
     syn_root = Path(args.synthetic_batch_root)
     syn_coco = json.loads(
         (syn_root / "annotations" / f"{args.synthetic_split}.json").read_text(),
     )
     syn_names = [Path(i["file_name"]).name for i in syn_coco["images"]]
     syn_dir = syn_root / args.synthetic_split
-    syn_paths = [syn_dir / n for n in syn_names if (syn_dir / n).exists()]
 
-    print(f"  fitting against {len(real_paths)} real tiles, {len(syn_paths)} render tiles")
-    real = load(real_paths, args.sample, args.seed)
-    synthetic = load(syn_paths, args.sample, args.seed)
+    # Loaded with their masks: the shoulder is fitted on the blossoms, not on
+    # the frame. --no-shoulder falls back to the frame-only fit, which is what
+    # the profiles written before this stage existed used.
+    real, real_masks = load_with_masks(real_coco, args.real_images, args.sample, args.seed)
+    synthetic, syn_masks = load_with_masks(syn_coco, syn_dir, args.sample, args.seed)
+    print(f"  fitting against {len(real)} real tiles, {len(synthetic)} render tiles")
+    if args.no_shoulder:
+        real_masks = syn_masks = None
 
-    profile, report, _ = fit(real, synthetic)
+    profile, report, _ = fit(real, synthetic, real_masks, syn_masks)
 
     print("\n  profile:")
     print(f"    response   gain {profile['gain']:.3f}  lift {profile['lift']:+.4f}")
+    knee = profile.get("knee", 1.0)
+    print(
+        f"    shoulder   knee {knee:.3f}"
+        + ("  (identity -- the stage declined to act)" if knee >= 1.0 else ""),
+    )
     print(f"    optics     sigma {profile['sigma']:+.3f} px"
           f" ({'blur' if profile['sigma'] > 0 else 'unsharp'})")
     print(f"    noise      sigma {profile['noise']:.2f} /255")
     print(f"    jpeg       quality {profile['quality']}")
 
-    after = measure_all([apply_profile(a, profile) for a in synthetic])
+    after = measure_all([apply_profile(a, profile) for a in synthetic], syn_masks)
     print(f"\n  {'':12s}{'real':>10s}{'render':>10s}{'profiled':>10s}")
     for key in ("lum_p1", "lum_p50", "lum_p50_sd", "sharpness", "noise",
-                "blockiness", "clip_high"):
-        fmt = "{:10.4f}" if key == "clip_high" else "{:10.2f}"
+                "blockiness", "clip_high", "petal_lum", "petal_clip", "bg_clip"):
+        if key not in report["target"]:
+            continue
+        fmt = "{:10.4f}" if key.endswith("clip") or key == "clip_high" else "{:10.2f}"
         print(
             f"  {key:12s}" + fmt.format(report["target"][key])
             + fmt.format(report["before"][key]) + fmt.format(after[key]),

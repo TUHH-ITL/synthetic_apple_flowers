@@ -280,6 +280,23 @@ def _parse_args():
              "calibrate against the real tiles' clipping rate before a build.",
     )
     parser.add_argument(
+        "--exposure-range", type=float, nargs=2, metavar=("MIN", "MAX"),
+        default=None,
+        help="Exposure jitter range in EV, overriding the scenario default. A "
+             "wide range turns one render into an exposure response curve, "
+             "because the exposure of each pose is recorded per tile.",
+    )
+    parser.add_argument(
+        "--view-transform", default=None,
+        help="Blender view transform, overriding the default 'Standard'. "
+             "'Standard' clips hard at 255 and was calibrated to match the "
+             "real tiles' frame-wide clipping; measured inside the annotated "
+             "masks it blows out 31%% of blossom pixels against the real 0.6%%. "
+             "'AgX' keeps the highlight headroom instead, so the camera's own "
+             "shoulder can be fitted offline rather than guessed at render "
+             "time.",
+    )
+    parser.add_argument(
         "--hide-leaves", action="store_true", default=False,
         help="Diagnostic: exclude leaf objects from the render, to measure how "
              "much of the mask fragmentation they cause. Not for building "
@@ -343,6 +360,10 @@ def _parse_args():
         CONFIG["min_instance_area_px"] = 12
     if args.exposure is not None:
         CONFIG["exposure_range"] = (args.exposure, args.exposure)
+    if args.exposure_range is not None:
+        CONFIG["exposure_range"] = tuple(args.exposure_range)
+    if args.view_transform is not None:
+        CONFIG["view_transform"] = args.view_transform
     CONFIG["fixed_hdri"] = args.hdri
     CONFIG["transparent_bg"] = args.transparent_bg
 
@@ -1268,7 +1289,8 @@ def generate_dataset():
 
         hdri = CONFIG.get("fixed_hdri") or random.choice(hdri_files)
         scene.view_settings.view_transform = CONFIG["view_transform"]
-        scene.view_settings.exposure = random.uniform(*CONFIG["exposure_range"])
+        exposure = random.uniform(*CONFIG["exposure_range"])
+        scene.view_settings.exposure = exposure
         setup_hdri(hdri)
 
         cam2world = bproc.math.build_transformation_mat(location, rotation)
@@ -1337,6 +1359,16 @@ def generate_dataset():
                     "x_end": x_end,
                     "y_end": y_end,
                     "num_flowers": len(flowers_in_tile),
+                    # Which sky lit this tile and at what exposure. Both are
+                    # drawn per pose, and without them a render can only be
+                    # measured as a whole -- which is how an exposure
+                    # calibrated on frame-wide clipping came to blow out every
+                    # blossom: the frame-wide number was right and the number
+                    # that mattered, clipping inside the masks, was 50x off.
+                    # Recorded per tile so a single wide-range render yields an
+                    # exposure response curve instead of one point on it.
+                    "hdri": Path(str(hdri)).name,
+                    "exposure": float(exposure),
                 },
             )
 
