@@ -72,6 +72,24 @@ def bridge(mask, max_radius):
     return None, None
 
 
+def flower_id(name):
+    """The Flower_NNN prefix, which names the *library variant* -- not the blossom.
+
+    This is a trap worth marking. Placed flowers are empties named
+    Flower_C<cluster>_<K|S>, but their child meshes keep the names they were
+    copied from, so two unrelated blossoms stamped from the same variant both
+    carry Flower_036_Petal_*. Grouping by this prefix therefore looks like one
+    flower split across several instances, and it is not: measured over 60
+    tiles, instances sharing a prefix sit a median of 2.9 instance widths
+    apart, and only 17% within one width. Returned here so the bucketing can
+    say so rather than quietly mislabel the pair.
+    """
+    if not name.startswith("Flower_"):
+        return None
+    parts = name.split("_")
+    return "_".join(parts[:2]) if len(parts) >= 2 else None
+
+
 def bucket(name, own_name):
     """Group an object name into the classes the fix would differ between."""
     if name == "background":
@@ -79,6 +97,13 @@ def bucket(name, own_name):
     lowered = name.lower()
     if name == own_name:
         return "same object"
+    if "_pedicel" in lowered:
+        # The flower stem, left out of the mask on purpose to match the real
+        # labelling convention, which draws the flower head alone. A blossom's
+        # own pedicel crossing the gap between two of its petals is therefore
+        # not an occluder from another plant but a hole we chose to leave, and
+        # counting it as "other flower" overstated that class.
+        return "pedicel (unlabelled by design)"
     if lowered.startswith("leaves") or "leaf" in lowered:
         return "leaf"
     if "branch" in lowered or "twig" in lowered or "trunk" in lowered:
@@ -89,6 +114,9 @@ def bucket(name, own_name):
         return "stamen"
     if "petal" in lowered or "flower" in lowered or "blossom" in lowered:
         return "other flower"
+    if lowered.startswith("appletree"):
+        # The tree mesh: trunk, scaffold and shoots, all one object per tree.
+        return "branch (tree mesh)"
     return f"other: {name.split('.')[0]}"
 
 

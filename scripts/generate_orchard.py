@@ -1,5 +1,14 @@
-"""Generate a randomized apple tree orchard using Blender's Sapling addon."""
+"""Generate a randomized apple tree orchard using Blender's Sapling addon.
 
+Usage (random cluster counts from FLOWER_PARAMS range):
+    blender --background --python scripts/generate_orchard.py
+
+Usage (exact per-tree cluster counts):
+    blender --background --python scripts/generate_orchard.py -- \
+        --clusters 50,100,200,300 --output orchard_50_100_200_300.blend
+"""
+
+import argparse
 import random
 import sys
 from pathlib import Path
@@ -24,11 +33,23 @@ blender_version = f"{bpy.app.version[0]}.{bpy.app.version[1]}"
 
 sapling_paths = [
     # Blender 4.x extensions system
-    Path.home() / ".config" / "blender" / blender_version / "extensions" / "user_default" / "sapling_tree_gen",
+    Path.home()
+    / ".config"
+    / "blender"
+    / blender_version
+    / "extensions"
+    / "user_default"
+    / "sapling_tree_gen",
     # Traditional addon location
     blender_dir / blender_version / "scripts" / "addons" / "add_curve_sapling",
     # User scripts addon location
-    Path.home() / ".config" / "blender" / blender_version / "scripts" / "addons" / "add_curve_sapling",
+    Path.home()
+    / ".config"
+    / "blender"
+    / blender_version
+    / "scripts"
+    / "addons"
+    / "add_curve_sapling",
 ]
 
 sapling_path = None
@@ -43,10 +64,12 @@ if sapling_path and str(sapling_path.parent) not in sys.path:
 try:
     try:
         import sapling_tree_gen
+
         sapling_tree_gen.register()
         print("✓ Sapling Tree Gen addon registered")
     except ImportError:
         import add_curve_sapling
+
         add_curve_sapling.register()
         print("✓ Sapling addon registered")
 except Exception as e:
@@ -56,7 +79,11 @@ except Exception as e:
         print(f"⚠️  Sapling import/register failed: {e}")
         print(f"  Checked paths: {[str(p) for p in sapling_paths]}")
         print("  Trying standard addon enable...")
-        addon_utils.enable("sapling_tree_gen", default_set=True, persistent=True)
+        addon_utils.enable(
+            "sapling_tree_gen",
+            default_set=True,
+            persistent=True,
+        )
 
 
 TREE_PARAMS = {
@@ -102,7 +129,10 @@ TREE_PARAMS = {
     "lengthV_l1": (0.06, 0.09),
     "lengthV_l2": (0.05, 0.1),
     "lengthV_l3": (0.05, 0.1),
-    "ratio": (0.018, 0.022),  # base radius ratio giving ~5-6cm trunk diameter at 1m
+    "ratio": (
+        0.018,
+        0.022,
+    ),  # base radius ratio giving ~5-6cm trunk diameter at 1m
     "ratioPower": (1.0, 1.3),
     "scale0": (0.8, 1.0),
     "scaleV0": (0.05, 0.1),
@@ -113,25 +143,115 @@ TREE_PARAMS = {
     "minRadius": (1, 2),
     "radiusTweak_l2": (0.5, 0.6),
     "radiusTweak_l3": (0.2, 0.3),
-    "leafScale": (36.0, 38.0),
+    # A real apple leaf is 50-100 mm long. The earlier 36-38 produced a 34 mm
+    # blade -- about the size of a blossom, where it should be clearly larger --
+    # and the canopy carried 4273 of them per tree. Growing the leaf without
+    # thinning would quadruple the leaf area, so the count per branch drops by
+    # the square of the size change, landing near 1100 leaves and holding the
+    # projected canopy area roughly where it was. Measured against the two
+    # hand-annotated sets, this took mask fragmentation from 18.8% to 15.6%
+    # (real 16.7%) and median elongation to 1.23 (real 1.21 / 1.23).
+    "leafScale": (72.0, 76.0),
     "leafScaleX": (0.6, 0.7),
-    "leaves": (8, 12),
+    "leaves": (2, 3),
     "bend": (2, 4),
 }
 
 FLOWER_PARAMS = {
-    "target_clusters": (15, 100),  # reduced upper bound to limit memory usage
+    "target_clusters": (100, 400),
     "cluster_size_min": 3,
     "cluster_size_max": 7,
 }
 
 PINK_LEVELS = ["white", "light", "medium", "heavy"]
 
+
+def _parse_args() -> argparse.Namespace:
+    """Parse optional args passed after '--' via blender --python."""
+    try:
+        sep = sys.argv.index("--")
+        script_args = sys.argv[sep + 1 :]
+    except ValueError:
+        script_args = []
+
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument(
+        "--clusters",
+        type=lambda s: [int(x) for x in s.split(",")],
+        default=None,
+        help="Exact cluster count per tree, e.g. 50,100,200,300",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="Output .blend path (default: orchard.blend)",
+    )
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--variants", type=int, default=35,
+        help="Size of the flower library. Every placed flower is a straight "
+             "copy of one of these, so this -- not the number of flowers on "
+             "the tree -- is the training set's whole geometric vocabulary. At "
+             "the old default of 35, one template appeared 49 times on a "
+             "single tree and 13k annotated instances came from 31 shapes.",
+    )
+    parser.add_argument(
+        "--artist-flowers",
+        action="store_true",
+        default=False,
+        help="Assemble blossoms from the artist-delivered meshes instead of "
+             "generating them procedurally. Everything downstream -- naming, "
+             "part structure, the pedicel exclusion in generate_dataset -- is "
+             "identical either way, so the two orchards differ only in the "
+             "flower geometry and can be compared directly.",
+    )
+    parser.add_argument(
+        "--artist-library",
+        default=None,
+        help="Path to the artist .blend (defaults to the 2026-09-18 delivery).",
+    )
+    parser.add_argument(
+        "--pink-level",
+        choices=["white", "light", "medium", "heavy"],
+        default=None,
+        help="Fix petal pink level for all trees (default: random per tree)",
+    )
+    parser.add_argument(
+        "--rows", type=int, default=None,
+        help="Override orchard row count (default: from ORCHARD_LAYOUT)",
+    )
+    parser.add_argument(
+        "--cols", type=int, default=None,
+        help="Override trees-per-row count (default: from ORCHARD_LAYOUT)",
+    )
+    parser.add_argument(
+        "--leaves", type=int, nargs=2, default=None, metavar=("MIN", "MAX"),
+        help="Leaves per branch, overriding TREE_PARAMS['leaves']. The two "
+             "camera domains were shot at different points in the season and "
+             "need different canopies. Apple blossom opens before the leaves "
+             "expand, and the Basler mapping frames are at full bloom: their "
+             "tiles are not green at all, with mean red 131.6 against mean "
+             "green 130.4, and 7.2% of pixels green-dominant. Our renders of "
+             "that domain sit at 153.6 / 161.8 and 38.6%, a canopy a month too "
+             "far along. The ZED pruning frames do carry foliage -- 112.6 / "
+             "130.4, 30.5% -- and our ZED renders match them at 28.1%, so the "
+             "count stays as it is there and comes down for Basler.",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        default=False,
+        help="Print detailed per-tree and placement info",
+    )
+    args, _ = parser.parse_known_args(script_args)
+    return args
+
+
 ORCHARD_LAYOUT = {
     "rows": 2,
     "trees_per_row": 2,
-    "row_spacing": 3500.0,   # 3.5m between rows (robot navigation clearance)
-    "tree_spacing": 1000.0,  # 1m between trees in a row
+    "row_spacing": 3500.0,  # 3.5 m
+    "tree_spacing": 1000.0,  # 1 m
     "position_jitter": 100.0,
     "rotation_jitter": 15.0,
 }
@@ -280,8 +400,14 @@ def get_tree_position(row, col):
     x = col * ORCHARD_LAYOUT["tree_spacing"]
     y = row * ORCHARD_LAYOUT["row_spacing"]
 
-    x += random.uniform(-ORCHARD_LAYOUT["position_jitter"], ORCHARD_LAYOUT["position_jitter"])
-    y += random.uniform(-ORCHARD_LAYOUT["position_jitter"], ORCHARD_LAYOUT["position_jitter"])
+    x += random.uniform(
+        -ORCHARD_LAYOUT["position_jitter"],
+        ORCHARD_LAYOUT["position_jitter"],
+    )
+    y += random.uniform(
+        -ORCHARD_LAYOUT["position_jitter"],
+        ORCHARD_LAYOUT["position_jitter"],
+    )
 
     return Vector((x, y, 0.0))
 
@@ -295,22 +421,39 @@ def get_tree_rotation():
     return Euler((0, 0, z_rotation * 3.14159 / 180.0), "XYZ")
 
 
-def generate_single_tree(tree_id, position, library):
+def generate_single_tree(
+    tree_id: int,
+    position: "Vector",
+    library: "FlowerLibrary",
+    target_clusters: int | None = None,
+    *,
+    pink_level: str | None = None,
+    verbose: bool = False,
+):
     """Generate, convert, and place flowers on a single tree.
 
     Returns:
         tuple: (tree_object, flower_objects, pink_level)
     """
-    print(f"\n{'=' * 70}")
-    print(f"GENERATING TREE {tree_id + 1}/{ORCHARD_LAYOUT['rows'] * ORCHARD_LAYOUT['trees_per_row']}")
-    print(f"{'=' * 70}")
+    n_trees = ORCHARD_LAYOUT["rows"] * ORCHARD_LAYOUT["trees_per_row"]
+    if verbose:
+        print(f"\n{'=' * 70}")
+        print(f"GENERATING TREE {tree_id + 1}/{n_trees}")
+        print(f"{'=' * 70}")
 
     tree_params = random_tree_params(seed_base=1000 + tree_id * 100)
 
-    print(f"  Position: ({position.x:.0f}, {position.y:.0f}, {position.z:.0f}) mm")
-    print(f"  Height: {tree_params['scale']:.0f} mm ({tree_params['scale'] / 1000:.1f} m)")
-    print(f"  Levels: {tree_params['levels']}, Branches: {tree_params['branches']}")
-    print(f"  Leaves: {tree_params['leaves']} per branch, scale: {tree_params['leafScale']:.1f}")
+    if verbose:
+        px, py, pz = position.x, position.y, position.z
+        print(f"  Position: ({px:.0f}, {py:.0f}, {pz:.0f}) mm")
+        scale = tree_params["scale"]
+        print(f"  Height: {scale:.0f} mm ({scale / 1000:.1f} m)")
+        print(
+            f"  Levels: {tree_params['levels']}, Branches: {tree_params['branches']}"
+        )
+        leaves = tree_params["leaves"]
+        leaf_scale = tree_params["leafScale"]
+        print(f"  Leaves: {leaves} per branch, scale: {leaf_scale:.1f}")
 
     bpy.ops.object.select_all(action="DESELECT")
     bpy.ops.curve.tree_add(**tree_params)
@@ -338,106 +481,184 @@ def generate_single_tree(tree_id, position, library):
     tree.location = position
     tree.rotation_euler = get_tree_rotation()
 
-    print(f"  ✓ Tree created: {tree.name} at ({position.x:.0f}, {position.y:.0f}, {position.z:.0f})")
+    if verbose:
+        px, py, pz = position.x, position.y, position.z
+        loc = f"({px:.0f}, {py:.0f}, {pz:.0f})"
+        print(f"  ✓ Tree created: {tree.name} at {loc}")
 
-    target_clusters = random.randint(*FLOWER_PARAMS["target_clusters"])
+    if target_clusters is None:
+        target_clusters = random.randint(*FLOWER_PARAMS["target_clusters"])
     cluster_size_min = FLOWER_PARAMS["cluster_size_min"]
     cluster_size_max = FLOWER_PARAMS["cluster_size_max"]
 
-    print(f"  Flower clusters: {target_clusters}, size: {cluster_size_min}-{cluster_size_max}")
+    if verbose:
+        print(
+            f"  Flower clusters: {target_clusters}, size: {cluster_size_min}-{cluster_size_max}"
+        )
 
     flowers = place_flowers_on_tree(
         tree,
         library,
         target_clusters=target_clusters,
         cluster_size_range=(cluster_size_min, cluster_size_max),
+        verbose=verbose,
     )
 
-    pink_level = random.choice(PINK_LEVELS)
-    print(f"  Pink level: {pink_level}")
+    if pink_level is None:
+        pink_level = random.choice(PINK_LEVELS)
+    if verbose:
+        print(f"  Pink level: {pink_level}")
 
     return tree, flowers, pink_level
 
 
-def generate_orchard():
-    """Generate the full orchard and return all tree and flower objects."""
+def _print_orchard_header() -> None:
     print("\n" + "=" * 70)
     print("APPLE ORCHARD GENERATION")
     print("=" * 70)
-    print(f"Layout: {ORCHARD_LAYOUT['rows']} rows × {ORCHARD_LAYOUT['trees_per_row']} trees")
+    rows = ORCHARD_LAYOUT["rows"]
+    tpr = ORCHARD_LAYOUT["trees_per_row"]
+    print(f"Layout: {rows} rows x {tpr} trees")
     print(f"Tree spacing: {ORCHARD_LAYOUT['tree_spacing'] / 1000:.1f}m")
     print(f"Row spacing: {ORCHARD_LAYOUT['row_spacing'] / 1000:.1f}m")
     print("=" * 70)
 
-    print("\n[1/4] Clearing scene...")
+
+def _print_orchard_stats(all_trees: list, all_flowers: list) -> None:
+    print("\n" + "=" * 70)
+    print("ORCHARD STATISTICS")
+    print("=" * 70)
+    total_flowers = len(all_flowers)
+    total_verts = sum(len(t.data.vertices) for t, _ in all_trees)
+    total_faces = sum(len(t.data.polygons) for t, _ in all_trees)
+    pink_counts: dict[str, int] = {}
+    for _, pl in all_trees:
+        pink_counts[pl] = pink_counts.get(pl, 0) + 1
+    print(f"\nTrees: {len(all_trees)}")
+    print("  Pink distribution:")
+    for level in PINK_LEVELS:
+        print(f"    - {level:8s}: {pink_counts.get(level, 0):2d} trees")
+    print(f"\nFlowers: {total_flowers}")
+    print(f"  Avg per tree: {total_flowers / len(all_trees):.1f}")
+    verts_str = f"{total_verts:,}"
+    faces_str = f"{total_faces:,}"
+    print(f"\nGeometry: {verts_str} vertices, {faces_str} faces")
+    print("=" * 70)
+
+
+def generate_orchard(
+    clusters_per_tree: list[int] | None = None,
+    *,
+    pink_level: str | None = None,
+    verbose: bool = False,
+    num_variants: int = 35,
+    artist_flowers: bool = False,
+    artist_library: str | None = None,
+    seed: int = 42,
+):
+    """Generate the full orchard and return all tree and flower objects.
+
+    Args:
+        clusters_per_tree: Exact flower-cluster count for each tree in row-major
+            order.  If None, each tree draws randomly from FLOWER_PARAMS range.
+        pink_level: Fix petal color for all trees. None = random per tree.
+        verbose: Print detailed per-tree and placement info.
+    """
+    n_trees = ORCHARD_LAYOUT["rows"] * ORCHARD_LAYOUT["trees_per_row"]
+
+    if verbose:
+        _print_orchard_header()
+
+    print(f"Generating orchard: {n_trees} trees")
+    print("[1/3] Clearing scene")
     clear_scene()
 
-    print("\n[2/4] Generating flower library...")
-    library = FlowerLibrary()
-    library.generate(num_variants=35)
+    if verbose:
+        print("[2/3] Generating flower library...")
+    else:
+        print("[2/3] Generating flower library...", end="", flush=True)
+    if artist_flowers:
+        from src.artist_flower_library import ArtistFlowerLibrary
 
-    print("  ✓ Library generated:")
-    for stage, variants in library.variants_by_stage.items():
-        print(f"    - {stage:15s}: {len(variants):2d} variants")
+        library = ArtistFlowerLibrary(library_path=artist_library, seed=seed)
+    else:
+        library = FlowerLibrary()
+    library.generate(num_variants=num_variants, verbose=verbose)
+    if not verbose:
+        total_v = sum(len(v) for v in library.variants_by_stage.values())
+        print(f" {total_v} variants")
+    else:
+        print("  ✓ Library generated:")
+        for stage, variants in library.variants_by_stage.items():
+            print(f"    - {stage:15s}: {len(variants):2d} variants")
 
-    print(f"\n[3/4] Generating {ORCHARD_LAYOUT['rows'] * ORCHARD_LAYOUT['trees_per_row']} trees...")
+    print(f"[3/3] Generating {n_trees} trees")
 
-    all_trees = []
-    all_flowers = []
+    all_trees: list = []
+    all_flowers: list = []
     tree_id = 0
 
     for row in range(ORCHARD_LAYOUT["rows"]):
         for col in range(ORCHARD_LAYOUT["trees_per_row"]):
             position = get_tree_position(row, col)
+            n_clusters = (
+                clusters_per_tree[tree_id]
+                if clusters_per_tree is not None
+                else None
+            )
+            tree, flowers, pink_level = generate_single_tree(
+                tree_id,
+                position,
+                library,
+                target_clusters=n_clusters,
+                pink_level=pink_level,
+                verbose=verbose,
+            )
 
-            tree, flowers, pink_level = generate_single_tree(tree_id, position, library)
+            if verbose:
+                print(f"  Applying materials (pink level: {pink_level})...")
+            assign_materials_to_tree(
+                tree, flowers, petal_pink_level=pink_level,
+            )
 
-            print(f"  Applying materials (pink level: {pink_level})...")
-            assign_materials_to_tree(tree, flowers, petal_pink_level=pink_level)
+            cluster_str = f"{n_clusters} clusters → " if n_clusters else ""
+            print(
+                f"  Tree {tree_id + 1}/{n_trees}: "
+                f"{cluster_str}{len(flowers)} flowers [pink={pink_level}]",
+            )
 
             all_trees.append((tree, pink_level))
             all_flowers.extend(flowers)
-
             tree_id += 1
 
-    print("\n[4/4] Orchard generation complete!")
-    print("\n" + "=" * 70)
-    print("ORCHARD STATISTICS")
-    print("=" * 70)
-
-    total_flowers = len(all_flowers)
-    total_vertices = sum(len(tree.data.vertices) for tree, _ in all_trees)
-    total_faces = sum(len(tree.data.polygons) for tree, _ in all_trees)
-
-    pink_counts = {}
-    for _, pink_level in all_trees:
-        pink_counts[pink_level] = pink_counts.get(pink_level, 0) + 1
-
-    print(f"\nTrees: {len(all_trees)}")
-    print("  Pink distribution:")
-    for level in PINK_LEVELS:
-        count = pink_counts.get(level, 0)
-        print(f"    - {level:8s}: {count:2d} trees")
-
-    print(f"\nFlowers: {total_flowers}")
-    print(f"  Avg per tree: {total_flowers / len(all_trees):.1f}")
-
-    print("\nGeometry:")
-    print(f"  Total vertices: {total_vertices:,}")
-    print(f"  Total faces: {total_faces:,}")
-
-    print("\n" + "=" * 70)
+    if verbose:
+        _print_orchard_stats(all_trees, all_flowers)
 
     return all_trees, all_flowers
 
 
 if __name__ == "__main__":
-    random.seed(42)
+    _args = _parse_args()
+    random.seed(_args.seed)
 
-    trees, flowers = generate_orchard()
+    if _args.rows is not None:
+        ORCHARD_LAYOUT["rows"] = _args.rows
+    if _args.cols is not None:
+        ORCHARD_LAYOUT["trees_per_row"] = _args.cols
+    if _args.leaves is not None:
+        # Overridden here rather than inside random_tree_params, which is
+        # importable and must not depend on an argument parser having run.
+        TREE_PARAMS["leaves"] = tuple(_args.leaves)
 
-    print("\n✓ Orchard generation complete!")
-    print(f"  Generated {len(trees)} trees with {len(flowers)} flowers")
+    trees, flowers = generate_orchard(
+        clusters_per_tree=_args.clusters,
+        pink_level=_args.pink_level,
+        verbose=_args.verbose,
+        num_variants=_args.variants,
+        artist_flowers=_args.artist_flowers,
+        artist_library=_args.artist_library,
+        seed=_args.seed,
+    )
 
     for screen in bpy.data.screens:
         for area in screen.areas:
@@ -446,10 +667,10 @@ if __name__ == "__main__":
                     if space.type == "VIEW_3D":
                         space.clip_end = 20000
                         space.shading.type = "MATERIAL"
-    print("  ✓ Viewport: clip_end=20000, shading=Material Preview")
 
     # Uncompressed for compatibility with Blender 4.2.1.
-    output_file = project_root / "orchard.blend"
+    output_file = (
+        Path(_args.output) if _args.output else project_root / "orchard.blend"
+    )
     bpy.ops.wm.save_as_mainfile(filepath=str(output_file), compress=False)
-    print(f'Info: Saved as "{output_file.name}"')
-    print(f"\n✓ Saved to: {output_file}")
+    print(f"Saved: {output_file.name}")

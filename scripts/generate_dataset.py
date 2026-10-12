@@ -1169,11 +1169,17 @@ def generate_dataset():
         )
     print(f"  Lighting: {lighting} ({len(hdri_files)} skies)")
 
+    # flower_name carries the placement -- Flower_C<cluster>_<K|S> -- which the
+    # object name does not. A placed blossom's child meshes keep the names of
+    # the library variant they were stamped from, so two unrelated flowers both
+    # come through as Flower_036_Petal_*, and nothing in the attribute map says
+    # which blossom a petal belongs to without this.
     bproc.renderer.enable_segmentation_output(
-        map_by=["category_id", "instance", "name"],
+        map_by=["category_id", "instance", "name", "flower_name"],
         default_values={
             "category_id": 0,  # background
             "name": "background",
+            "flower_name": "",
         },
     )
 
