@@ -72,3 +72,44 @@ Basler orchard is a bare canopy reached without re-drawing the seeded random
 stream, so leaves are the only variable that changes -- where a rebuild with
 --leaves 0 1 shifted the draw and moved the flower counts with it (336/345
 against 338/335).
+
+## The measured sky pool: localisation moves, masks do not
+
+Same procedural meshes, same 70 poses, same seed; the only change is that the
+Basler scenario draws its skies from the four measured on background rather
+than from the seventeen the classifier called `diffuse`. Scored on the same
+120 interior real tiles.
+
+```
+                        bbox AP   AP50    segm AP   AP50
+basler procedural base    11.08   31.49     15.60   37.73
+basler procedural sensor  10.46   31.92     16.46   38.32
+basler sky base           13.07   36.79     15.59   39.12
+basler sky sensor         12.58   36.75     16.69   40.27
+```
+
+The pool buys 2.0 bbox AP and 5.3 bbox AP50 on its own, and the same again on
+top of the sensor profile (+2.1 bbox over the profiled baseline). Segmentation
+AP does not move at all: 15.59 against 15.60, and 16.69 against 16.46, the
+latter well inside what a single run can produce. Both AP50s rise by 1.4 to
+2.0.
+
+Read together with the exposure finding in PETAL_EXPOSURE.md, that split is
+what one would expect. A less green, correctly exposed background makes
+blossoms easier to find and to put a box around -- which is what bbox AP and
+AP50 measure. It does nothing for the quality of the mask, because the
+blossoms themselves are still rendered as blown white blobs: 27% of their
+pixels are at 255 against the real 0.6%, so there is no internal gradient for
+a mask head to learn an edge from. Fixing the background cannot fix that, and
+the numbers say so.
+
+One caveat on the comparison: the sky arm's training split holds 1821 tiles
+against the baseline's 1827, a 0.3% difference left unmatched. One run per
+arm, no seed repeats.
+
+I expected the sensor arm to lose ground here, on the grounds that the old
+profile's 0.68x gain had been accidentally fixing petal exposure (it drove
+in-mask clipping to 0.000) while the refitted gain of 1.005 gives that up. It
+did not lose ground; it gained 0.23 segm AP, which is to say it did not move.
+The exposure the old gain was correcting is a render-time quantity, and the
+profile was only ever able to darken already-clipped pixels, not restore them.
