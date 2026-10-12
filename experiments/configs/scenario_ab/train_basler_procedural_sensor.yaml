@@ -1,0 +1,58 @@
+# SENSOR-PROFILED VARIANT. Identical geometry, identical labels, identical
+# tiles -- only the pixels differ. scripts/sensor_profile.py fitted this
+# camera's response, focus, noise and JPEG compression from its own interior
+# real tiles and applied the four stages to every render.
+#
+# This is the one experiment that isolates domain realism. Four A/B runs have
+# now shown validation AP on synthetic data climbing while AP on photographs
+# stays put: quadrupling the data, fixing the mask convention and growing the
+# evaluation set ninefold left Basler procedural at 15.6 segm AP against 15.9
+# before. Everything matched so far has been a label statistic. Nothing has
+# ever been matched at the pixel level, and this changes nothing else, so a
+# move in real AP is attributable to the image domain alone.
+#
+# Scenario A/B: procedural vs artist meshes, built and scored per camera domain.
+#
+# The two real domains are separate scenarios. Their hand labels disagree on the
+# fragment ceiling (6 vs 3), the speck floor (10px vs 20px) and the canopy
+# density (35.3 vs 15.4 instances per megapixel of flower-bearing tile), so each
+# arm is built with --scenario and scored only against its own camera.
+#
+# Training tiles are matched within a scenario by scripts/match_ab_batch_size.py,
+# because the arms do not survive harmonisation at the same rate. What is not
+# matched is instances per tile -- the artist arm carries about 1.3x more, which
+# is the geometry under test rather than a sampling artefact.
+
+experiment:
+  name: "scen_basler_procedural_train"
+  batch_name: "sbaslerprocedural"
+
+paths:
+  batch_root: "/home/workstation/oskar/synthetic_apple_flowers/data/processed/scen_basler_procedural"
+  output_dir: "/home/workstation/oskar/synthetic_apple_flowers/results/scen_basler_procedural_sensor/train"
+  pretrained_weights: null
+
+datasets:
+  train: "synthetic_train_sensor"
+  val:   "synthetic_val_sensor"
+
+model:
+  config_file: "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml"
+  num_classes: 1
+
+training:
+  max_iter:          8000
+  warmup_iter:       300
+  batch_size:        8
+  base_lr:           0.0025
+  roi_batch_size:    512
+  weight_decay:      0.0001
+  eval_period:       1000
+  checkpoint_period: 4000
+  solver_steps_ratio: [0.6667, 0.8889]
+  solver_gamma:      0.1
+
+system:
+  device:    "cuda:0"
+  seed:      42
+  use_wandb: false

@@ -244,6 +244,19 @@ def _parse_args():
              "calibrate against the real tiles' clipping rate before a build.",
     )
     parser.add_argument(
+        "--hide-leaves", action="store_true", default=False,
+        help="Diagnostic: exclude leaf objects from the render, to measure how "
+             "much of the mask fragmentation they cause. Not for building "
+             "training data.",
+    )
+    parser.add_argument(
+        "--dump-segmaps", action="store_true", default=False,
+        help="Diagnostic: also write the raw per-tile instance segmap and its "
+             "attribute map, before harmonisation, so the occluder behind a "
+             "fragmented blossom can be identified by name offline. Costs "
+             "~400KB per tile, so use it on a probe-sized render.",
+    )
+    parser.add_argument(
         "--scenario", default=None, choices=sorted(SCENARIOS),
         help="Which real camera domain to build for. Sets the mask convention "
              "and the sky pool together: 'zed' caps masks at 3 pieces with a "
@@ -279,6 +292,8 @@ def _parse_args():
     CONFIG["orbit"] = args.orbit
     CONFIG["seed"] = args.seed
     CONFIG["scenario"] = args.scenario
+    CONFIG["hide_leaves"] = args.hide_leaves
+    CONFIG["dump_segmaps"] = args.dump_segmaps
     if args.scenario:
         CONFIG.update(SCENARIOS[args.scenario])
     if args.lighting:
@@ -315,6 +330,23 @@ def init_blenderproc():
     import bpy
     # Force evaluation of all matrix_world transformations after load.
     bpy.context.view_layer.update()
+
+    if CONFIG.get("hide_leaves"):
+        # Diagnostic only. Rendered blossoms arrive in several pieces far more
+        # often than hand-labelled ones -- 55-63% single-piece against Basler's
+        # 83%, 63-74% against ZED's 95.5% -- and that gap did not move when
+        # flower count was cut 2.8x, which rules out flower-on-flower
+        # occlusion. Hiding the leaves separates the two remaining candidates:
+        # if fragmentation collapses toward the real figure the leaves are
+        # responsible, and if it barely moves the cause is the branches or the
+        # blossom's own five-petal shape, whose unoccluded solidity is only
+        # 0.70.
+        hidden = 0
+        for obj in bpy.context.scene.objects:
+            if obj.name.lower().startswith("leaves"):
+                obj.hide_render = True
+                hidden += 1
+        print(f"  Diagnostic: hid {hidden} leaf objects from rendering")
 
     print("✓ BlenderProc initialized")
     print(f"✓ Orchard loaded: {orchard_path}")
@@ -1293,7 +1325,7 @@ def generate_dataset():
     print("\n[2/2] Saving dataset with COCO annotations...")
 
     output_dir = Path(CONFIG["output_dir"])
-    output_dir.mkdir(exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     import json
 
@@ -1356,6 +1388,23 @@ def generate_dataset():
     print(f"  Writing COCO annotations for {len(data['instance_segmaps'])} frames")
     if data["instance_attribute_maps"]:
         print(f"  Sample attrs: {data['instance_attribute_maps'][0][:3]}")
+
+    if CONFIG.get("dump_segmaps"):
+        # Dumped before harmonisation, and keeping every object rather than the
+        # flowers alone: the whole point is to see what sits in the gap between
+        # two pieces of one blossom's mask, and harmonisation has already
+        # closed some of those gaps and renamed everything to 'appleflower'.
+        segmap_dir = output_dir / "segmaps"
+        segmap_dir.mkdir(parents=True, exist_ok=True)
+        for idx, (segmap, attrs) in enumerate(
+            zip(data["instance_segmaps"], data["instance_attribute_maps"]),
+        ):
+            np.savez_compressed(
+                str(segmap_dir / f"{idx:06d}.npz"),
+                segmap=segmap.astype(np.int32),
+                attrs=json.dumps(attrs),
+            )
+        print(f"  Dumped {len(data['instance_segmaps'])} raw segmaps to {segmap_dir}/")
 
     harmonize_annotations(data, CONFIG)
 
