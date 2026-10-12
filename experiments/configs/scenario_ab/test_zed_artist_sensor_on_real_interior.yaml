@@ -1,0 +1,56 @@
+# SENSOR-PROFILED ARTIST ARM. Same tiles and labels as the artist baseline,
+# with that camera's fitted response, focus, noise and JPEG applied.
+#
+# The procedural arm gained 2.12 segm AP on ZED and 0.87 on Basler from this,
+# the first change in five experiments to move AP on photographs at all. The
+# artist arm lost both domains on real data while winning both on synthetic
+# validation, and that inversion was measured on renders that looked nothing
+# like a photograph. Whether it survives realistic pixels is the question.
+#
+# INTERIOR VARIANT. Same model and same camera, scored only on the real tiles
+# that lie wholly inside the original frame.
+#
+# s2_tile.py pads each frame to a whole number of strides with black before
+# cutting it, so the tiles along the right and bottom edges carry a solid black
+# band -- 32 of the 111 ZED tiles, 60% black on average, and 14 of the 134
+# Basler ones. No model trained on synthetic renders has seen a black band, so
+# scoring those tiles measures the padding alongside the detector. The full
+# split is kept and still scored; this one says how much of the real-domain
+# number was the padding.
+#
+# Scenario A/B: procedural vs artist meshes, built and scored per camera domain.
+#
+# The two real domains are separate scenarios. Their hand labels disagree on the
+# fragment ceiling (6 vs 3), the speck floor (10px vs 20px) and the canopy
+# density (35.3 vs 15.4 instances per megapixel of flower-bearing tile), so each
+# arm is built with --scenario and scored only against its own camera.
+#
+# Training tiles are matched within a scenario by scripts/match_ab_batch_size.py,
+# because the arms do not survive harmonisation at the same rate. What is not
+# matched is instances per tile -- the artist arm carries about 1.3x more, which
+# is the geometry under test rather than a sampling artefact.
+
+# Scored on every non-empty, un-augmented tile of its own camera: 134 Basler
+# tiles / 1936 instances, 111 ZED tiles / 608 instances. The older 15-tile
+# Basler split existed because earlier experiments trained on real data and had
+# to hold most of it back; nothing here trains on real, so holding it back only
+# cost statistical power.
+paths:
+  batch_root:    "/home/workstation/oskar/synthetic_apple_flowers/data/processed/zed_batch"
+  model_weights: "/home/workstation/oskar/synthetic_apple_flowers/results/scen_zed_artist_sensor/train/model_final.pth"
+  output_dir:    "/home/workstation/oskar/synthetic_apple_flowers/results/scen_zed_artist_sensor/test_on_real_interior"
+
+experiment:
+  name: "scen_zed_artist_sensor_on_real_interior"
+  batch_name: "real"
+
+datasets:
+  test: "real_test_interior"
+
+model:
+  config_file: "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml"
+  num_classes: 1
+  roi_batch_size_per_image: 512
+
+system:
+  device: "cuda:1"
