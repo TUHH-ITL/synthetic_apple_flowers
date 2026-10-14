@@ -231,11 +231,38 @@ CONFIG = {
 # carry foliage, 0.305 green-dominant, and our ZED renders already sit at
 # 0.281.
 HDRI_POOLS = {
+    # Selected on the greenness of what filled the background when the camera
+    # was aimed at the trunk, which was the HDRI's own ground past the last
+    # tree row. Correcting the aim replaced that background with sky and so
+    # retired the criterion: measured under the corrected framing, two of these
+    # four carry a sun that clips the blossoms while leaving the background
+    # untouched, and one puts sky in 1.3% of its background pixels because the
+    # probe was shot among trees.
     "basler": [
         "killesberg_park_4k.exr",
         "river_alcove_4k.exr",
         "dreifaltigkeitsberg_4k.exr",
         "flower_hillside_4k.exr",
+    ],
+    # Selected instead on the ordering the real frames show -- background
+    # clipping 10.0% against 0.6% inside the petal masks, a bright ceiling
+    # behind a white blossom -- which is one measurement on the probe itself
+    # and needs no render: the radiance of the band 0-25 degrees above the
+    # horizon, which is what the top tile rows see, over the cosine-weighted
+    # irradiance of the whole upper hemisphere, which is what lights a petal.
+    # The ratio is independent of the world strength the renderer applies,
+    # since strength scales both.
+    #
+    # These four are every probe in the pool with no sun disc (peak over mean
+    # under 200, the test classify_hdris.py uses) and a horizon band that is
+    # actually sky rather than canopy. They span ratio 0.41 to 1.59, where the
+    # old pool spanned 0.07 to 0.41 -- the whole old pool sits at or below the
+    # bottom of this one.
+    "basler_sky": [
+        "wildflower_field_4k.exr",
+        "farmland_overcast_4k.exr",
+        "bryanston_park_sunrise_4k.exr",
+        "killesberg_park_4k.exr",
     ],
 }
 
@@ -250,6 +277,17 @@ SCENARIOS = {
         "mask_min_satellite_px": 10,
         "lighting": "diffuse",
         "hdri_pool": "basler",
+        # The real Basler frames are 4608x5328 -- portrait. The default here is
+        # the transpose of that, which was never deliberate, and with a 50 mm
+        # lens it costs 5 degrees of the vertical field: BlenderProc fits the
+        # 36 mm sensor to whichever axis is longer, so the long axis is 39.6
+        # degrees and the short one 34.6 either way. Pixel scale is therefore
+        # identical between the two and blossom sizes do not move, but the
+        # landscape frame trades vertical field for horizontal -- on the one
+        # axis whose content differs top to bottom, sky above and canopy below.
+        # It also makes the tile grid 9 rows by 10 columns where the real one
+        # is 10 by 9, so a comparison by tile row compared different rows.
+        "full_resolution": (4608, 5328),
     },
 }
 
@@ -345,6 +383,13 @@ def _parse_args():
              "images, 'mixed' draws from both.",
     )
     parser.add_argument(
+        "--hdri-pool", default=None, choices=sorted(HDRI_POOLS),
+        help="Measured HDRI pool to draw from, overriding the scenario's. A "
+             "pool is a named selection with a recorded criterion, so naming "
+             "it here keeps an earlier build reproducible when the criterion "
+             "changes.",
+    )
+    parser.add_argument(
         "--hdri", default=None,
         help="Fixed HDRI filename to use for all poses (default: random from pool).",
     )
@@ -371,6 +416,8 @@ def _parse_args():
     if args.lighting:
         CONFIG["lighting"] = args.lighting
         CONFIG.pop("hdri_pool", None)
+    if args.hdri_pool:
+        CONFIG["hdri_pool"] = args.hdri_pool
     if args.raw_masks:
         CONFIG["mask_close_frac"] = 0.0
         CONFIG["mask_min_satellite_px"] = 0
@@ -519,8 +566,8 @@ def get_camera_pose_realistic(
     tree_position: np.ndarray,
     pose_idx: int = 0,
     num_poses: int = 1,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return a randomized camera pose facing the given tree position.
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Return a randomized camera pose facing the given tree position, and its aim height.
 
     Default: row-perpendicular placement (camera on negative-Y side with small
     lateral offset) — correct for multi-row orchards.
@@ -560,7 +607,7 @@ def get_camera_pose_realistic(
     z_rotation = np.array([[cos_a, -sin_a, 0], [sin_a, cos_a, 0], [0, 0, 1]])
     rotation_matrix = z_rotation @ rotation_matrix
 
-    return location, rotation_matrix
+    return location, rotation_matrix, target_height
 
 
 def get_trees_in_orchard():
@@ -1295,7 +1342,7 @@ def generate_dataset():
         tree_idx = pose_idx % len(trees)
         tree = trees[tree_idx]
 
-        location, rotation = get_camera_pose_realistic(
+        location, rotation, aim_height = get_camera_pose_realistic(
             tree["position"], pose_idx=pose_idx, num_poses=CONFIG["num_images"],
         )
 
@@ -1390,6 +1437,11 @@ def generate_dataset():
                     # exposure response curve instead of one point on it.
                     "hdri": Path(str(hdri)).name,
                     "exposure": float(exposure),
+                    # Recorded for the same reason, and it is the stronger of
+                    # the two: where the camera points decides how much sky the
+                    # background holds, and a wide --aim-height range over one
+                    # render gives the response to it without a render apiece.
+                    "aim_height": float(aim_height),
                 },
             )
 

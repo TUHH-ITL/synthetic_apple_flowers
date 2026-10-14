@@ -53,6 +53,8 @@ def main():
                         help="tiles measured per pose, drawn at random: taking "
                              "them in order favours the sky-heavy top row")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--bins", type=int, default=4,
+                        help="bins per setting in the marginal tables")
     args = parser.parse_args()
 
     dataset = Path(args.dataset)
@@ -77,12 +79,14 @@ def main():
     pose_setting = {}
     for record, tile in zip(coco["images"], meta):
         by_pose[tile["pose_idx"]].append(record)
-        pose_setting[tile["pose_idx"]] = (tile["exposure"], tile.get("hdri", "?"))
+        pose_setting[tile["pose_idx"]] = (
+            tile["exposure"], tile.get("hdri", "?"), tile.get("aim_height", float("nan")),
+        )
 
     rng = np.random.default_rng(args.seed)
     rows = []
     for pose, records in sorted(by_pose.items()):
-        exposure, hdri = pose_setting[pose]
+        exposure, hdri, aim = pose_setting[pose]
         picks = [records[i] for i in rng.permutation(len(records))[:args.per_pose]]
         acc = defaultdict(list)
         for record in picks:
@@ -109,24 +113,52 @@ def main():
             acc["petal_sat"].append(float(hsv[:, :, 1][union].mean()))
             acc["veg"].append(float((((g > r + 8) & (g > b + 8)) & ~union).mean()))
         if acc:
-            rows.append((exposure, hdri, {k: float(np.mean(v)) for k, v in acc.items()},
+            rows.append((exposure, aim, hdri, {k: float(np.mean(v)) for k, v in acc.items()},
                          len(acc["petal_lum"])))
 
     keys = ["petal_lum", "petal_clip", "bg_clip", "lum50", "petal_sat", "veg"]
-    print(f"\n{'EV':>6s}{'sky':>26s}" + "".join(f"{k:>11s}" for k in keys) + f"{'tiles':>7s}")
-    for exposure, hdri, values, n in sorted(rows):
-        print(f"{exposure:6.2f}{hdri[:25]:>26s}"
+    header = f"{'EV':>6s}{'aim':>7s}{'sky':>22s}" + "".join(f"{k:>11s}" for k in keys) + f"{'tiles':>7s}"
+    print("\n" + header)
+    for exposure, aim, hdri, values, n in sorted(rows):
+        print(f"{exposure:6.2f}{aim:7.0f}{hdri[:21]:>22s}"
               + "".join(f"{values[k]:11.3f}" for k in keys) + f"{n:7d}")
-    print(f"{'real':>6s}{'BASLER interior':>26s}" + "".join(f"{REAL[k]:11.3f}" for k in keys))
+    print(f"{'real':>6s}{'':>7s}{'BASLER interior':>22s}" + "".join(f"{REAL[k]:11.3f}" for k in keys))
+
+    # Exposure and aim height are drawn independently per pose, so their
+    # marginals are unconfounded even though every pose carries both. One pose
+    # per setting is mostly canopy luck -- the per-pose rows above swing by a
+    # factor of three on background clipping at a fixed exposure -- so the
+    # choice is made on these bins, not on the rows.
+    def marginal(name, index, fmt):
+        if len(rows) < 2 * args.bins:
+            return
+        ordered = sorted(rows, key=lambda r: r[index])
+        edges = np.array_split(np.arange(len(ordered)), args.bins)
+        print(f"\n  by {name}:")
+        print("    " + f"{name:>14s}{'poses':>7s}" + "".join(f"{k:>11s}" for k in keys))
+        for chunk in edges:
+            if not len(chunk):
+                continue
+            group = [ordered[i] for i in chunk]
+            low, high = group[0][index], group[-1][index]
+            label = fmt.format(low) + ".." + fmt.format(high)
+            means = {k: float(np.mean([g[3][k] for g in group])) for k in keys}
+            print("    " + f"{label:>14s}{len(group):7d}"
+                  + "".join(f"{means[k]:11.3f}" for k in keys))
+        print("    " + f"{'real':>14s}{'':>7s}" + "".join(f"{REAL[k]:11.3f}" for k in keys))
+
+    marginal("EV", 0, "{:+.2f}")
+    if not np.isnan(rows[0][1] if rows else float("nan")):
+        marginal("aim mm", 1, "{:.0f}")
 
     # The exposure whose petal clipping is closest to the camera's, which is the
     # one a shoulder has room to work from.
     if rows:
-        best = min(rows, key=lambda r: abs(r[2]["petal_clip"] - REAL["petal_clip"]))
+        best = min(rows, key=lambda r: abs(r[3]["petal_clip"] - REAL["petal_clip"]))
         print(
-            f"\n  closest on petal clipping: {best[0]:+.2f} EV "
-            f"({best[2]['petal_clip']:.3f} against {REAL['petal_clip']:.3f}), "
-            f"median {best[2]['lum50']:.0f} against {REAL['lum50']:.0f}",
+            f"\n  closest on petal clipping: {best[0]:+.2f} EV at aim {best[1]:.0f} mm "
+            f"({best[3]['petal_clip']:.3f} against {REAL['petal_clip']:.3f}), "
+            f"median {best[3]['lum50']:.0f} against {REAL['lum50']:.0f}",
         )
 
 
