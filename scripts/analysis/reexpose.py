@@ -33,7 +33,12 @@ from PIL import Image
 from pycocotools import mask as maskutil
 
 LUMA = np.array([0.2126, 0.7152, 0.0722])
-REAL = {"petal_lum": 165.6, "petal_clip": 0.006, "bg_clip": 0.100,
+# Measured on the real Basler interior tiles. petal_lum is the *luminance*
+# mean inside the annotated masks, 140.6. An earlier version of this table
+# carried 165.6, which is the same tiles' HSV value -- the max channel, not
+# the luminance -- and comparing a luminance against it aimed every exposure
+# solve about 25 units too bright.
+REAL = {"petal_lum": 140.6, "petal_clip": 0.006, "bg_clip": 0.100,
         "lum50": 129.9, "veg": 0.072}
 
 

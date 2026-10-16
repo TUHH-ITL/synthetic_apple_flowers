@@ -20,14 +20,21 @@ the renderer applies equalises each probe's *ambient*, which is not the same as
 equalising the illuminance reaching a petal. One pooled exposure therefore
 underexposes half the pool and overexposes the other half.
 
-What it solves for is the clipping inside the petal masks, 0.006 in the real
-Basler interior tiles. That is the number a wrong exposure destroys: calibrated
-frame-wide instead, the Basler build blew 31-35% of its petal pixels to white,
-and a blossom whose pixels are all 255 carries no shape for a detector to fit.
-Petal luminance is left wherever that lands -- it comes out 20-30 below the
-real 165.6 -- because the sensor profile's gain and shoulder are fitted
-afterwards and can lift the midtones without touching the highlights, while
-nothing downstream can put back a highlight the renderer already clipped.
+What it solves for is selectable, and which measure to solve against is not
+obvious. Petal clipping, 0.006 in the real Basler interior tiles, is the number
+a wrong exposure destroys: calibrated frame-wide instead, the Basler build blew
+31-35% of its petal pixels to white, and a blossom whose pixels are all 255
+carries no shape for a detector to fit. But solving on it alone leaves the rest
+free, and on the corrected framing that put background clipping at 0.19-0.29
+against the real 0.100 with the frame median 20-45 above the real 129.9.
+
+Background clipping is the better target there, because nothing downstream can
+correct it. Our renders are 8-bit by the time anything sees them, so a
+background pixel that clipped is at 255 with no headroom above it, and any
+gain below 1 that the sensor profile fits to bring the median down takes the
+clipping to exactly zero with it -- the fitted shoulder did precisely that,
+landing petal luminance within 0.3 of the camera and clipping at 0.000 against
+0.103. Clipping has to be right in the render or it cannot be right at all.
 """
 
 import argparse
@@ -94,8 +101,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", required=True, help="render with nothing clipped")
     parser.add_argument("--out", required=True, help="dataset dir to write")
-    parser.add_argument("--target", default="petal_clip",
-                        choices=("petal_clip", "petal_lum", "bg_clip", "lum50"))
+    parser.add_argument("--target", default="bg_clip",
+                        choices=("petal_clip", "petal_lum", "bg_clip", "lum50"),
+                        help="which real measure the exposure is solved against; "
+                             "background clipping by default, being the one no "
+                             "later step can correct")
     parser.add_argument("--per-pose", type=int, default=6,
                         help="tiles per pose used to solve the exposure")
     parser.add_argument("--seed", type=int, default=42)

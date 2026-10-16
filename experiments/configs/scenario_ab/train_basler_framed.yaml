@@ -1,0 +1,63 @@
+# CORRECTED BASLER FRAMING. Same procedural meshes, same 70 poses, same seed 42
+# as train_basler_procedural.yaml and train_basler_sky.yaml. Three changes, all
+# on the camera rather than the scene:
+#
+# 1. The frame is rendered 4608x5328, matching the real Basler sensor. It was
+#    the transpose of that, which cost 5 degrees of vertical field and put the
+#    tile grid at 9 rows by 10 columns against the real 10 by 9.
+# 2. The camera is aimed at 1.9-2.2 m rather than 1.0-1.5 m. Aimed at the trunk
+#    the frame holds no sky: 5% of background pixels, the rest the HDRI's own
+#    ground past the last tree row. The real frames are the opposite -- sky in
+#    the top five tile rows of ten, 12-28% of it clipped, and exactly zero
+#    below. Aimed at the canopy the render reproduces that profile.
+# 3. The sky pool is reselected on what now fills the frame. The previous pool
+#    was chosen for the greenness of the HDRI's ground, which the aim change
+#    retired; two of its four skies carry a sun that clips the blossoms and
+#    leaves the background untouched, the inverse of the real ordering.
+#
+# Exposure is solved per sky after the render, from the response measured on
+# the render's own tiles -- see scripts/apply_exposure.py. It is the first
+# setting at which petal clipping and petal brightness land together: 0.005 to
+# 0.007 against the real 0.006, at petal luminance 145-169 against the real
+# 165.6, where under the old framing matching the clipping forced the
+# luminance down to 128-136.
+#
+# What the framing does not fix: background clipping overshoots at 0.19-0.29
+# against the real 0.100, and background greenness sits at 0.14 against 0.072.
+# The first is what the sensor profile's white point is fitted against, in the
+# arm beside this one. The second is the canopy's leaves, which apple blossom
+# precedes -- a separate change, held fixed here.
+
+experiment:
+  name: "scen_basler_framed_train"
+  batch_name: "sbaslerframed"
+
+paths:
+  batch_root: "/home/workstation/oskar/synthetic_apple_flowers/data/processed/scen_basler_framed"
+  output_dir: "/home/workstation/oskar/synthetic_apple_flowers/results/scen_basler_framed/train"
+  pretrained_weights: null
+
+datasets:
+  train: "synthetic_train"
+  val:   "synthetic_val"
+
+model:
+  config_file: "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml"
+  num_classes: 1
+
+training:
+  max_iter:          8000
+  warmup_iter:       300
+  batch_size:        8
+  base_lr:           0.0025
+  roi_batch_size:    512
+  weight_decay:      0.0001
+  eval_period:       1000
+  checkpoint_period: 4000
+  solver_steps_ratio: [0.6667, 0.8889]
+  solver_gamma:      0.1
+
+system:
+  device:    "cuda:0"
+  seed:      42
+  use_wandb: false

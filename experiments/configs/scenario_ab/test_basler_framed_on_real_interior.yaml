@@ -1,0 +1,28 @@
+# Scores the corrected-framing model on the real Basler interior tiles, the
+# same split and the same way every earlier Basler arm was scored, so the
+# numbers are directly comparable to:
+#
+#   basler procedural base     11.08 bbox / 15.60 segm
+#   basler procedural sensor   10.46       / 16.46
+#   basler sky base            13.07       / 15.59
+#   basler sky sensor          12.58       / 16.69
+
+paths:
+  batch_root:    "/home/workstation/oskar/synthetic_apple_flowers/data/processed/basler_batch"
+  model_weights: "/home/workstation/oskar/synthetic_apple_flowers/results/scen_basler_framed/train/model_final.pth"
+  output_dir:    "/home/workstation/oskar/synthetic_apple_flowers/results/scen_basler_framed/test_on_real_interior"
+
+experiment:
+  name: "scen_basler_framed_on_real_interior"
+  batch_name: "real"
+
+datasets:
+  test: "real_test_interior"
+
+model:
+  config_file: "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml"
+  num_classes: 1
+  roi_batch_size_per_image: 512
+
+system:
+  device: "cuda:0"

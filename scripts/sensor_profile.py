@@ -456,6 +456,13 @@ def main():
                         help="fit and report without writing the transformed tiles")
     parser.add_argument("--profile-out", default=None)
     parser.add_argument(
+        "--no-response", action="store_true", default=False,
+        help="Apply only the optics, noise and compression stages, leaving the "
+             "response at identity. For a render whose radiometry already "
+             "matches, where a fitted gain below 1 buys a few units of median "
+             "and costs all of the highlight clipping.",
+    )
+    parser.add_argument(
         "--no-shoulder", action="store_true", default=False,
         help="Fit the response as a pure gain and lift, without the highlight "
              "shoulder. What the profiles written before the shoulder existed "
@@ -481,6 +488,24 @@ def main():
         real_masks = syn_masks = None
 
     profile, report, _ = fit(real, synthetic, real_masks, syn_masks)
+
+    if args.no_response:
+        # The response stage is fitted on the render's radiometry, and on a
+        # render whose radiometry is already right it has nothing to buy and
+        # one thing to lose. Correcting the Basler framing brought the median
+        # to 140.2 against the camera's 133.2 and clipping to 0.127 against
+        # 0.103, and the stage still fits a gain of 0.73-0.84 -- enough to lift
+        # the 1st percentile into place, and enough to take every pixel off 255
+        # on the way, which drops clipping to 0.000-0.005. A clipped pixel in an
+        # 8-bit render carries no value above 255 to come back down from, so
+        # that loss is one-way.
+        #
+        # This leaves the stages that are still measurably off and that nothing
+        # in the render can supply: the blur of a real lens against a
+        # pin-sharp path trace (sharpness 170 against 127), sensor noise
+        # against sampling noise (1.91 against 3.05), and the JPEG the real
+        # tiles are written as against our PNG (blockiness 0.99 against 1.15).
+        profile = dict(profile, gain=1.0, lift=0.0, knee=1.0, white=1.0)
 
     print("\n  profile:")
     print(f"    response   gain {profile['gain']:.3f}  lift {profile['lift']:+.4f}")

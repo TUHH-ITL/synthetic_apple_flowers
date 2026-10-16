@@ -9,7 +9,7 @@ written at and the response falls out.
 The four numbers that have to land together, with the real Basler interior
 tiles' values:
 
-  petal_lum   mean luminance inside the annotated masks        165.6
+  petal_lum   mean luminance inside the annotated masks        140.6
   petal_clip  fraction of those pixels at 250 or above           0.006
   bg_clip     the same outside every mask                        0.100
   lum50       the frame's median luminance                     129.9
@@ -30,7 +30,10 @@ import numpy as np
 from PIL import Image
 from pycocotools import mask as maskutil
 
-REAL = {"petal_lum": 165.6, "petal_clip": 0.006, "bg_clip": 0.100,
+# petal_lum is the luminance mean inside the masks, 140.6; the 165.6 this
+# once held is the HSV value of the same pixels, which is the max channel and
+# runs well above the luminance on a white petal.
+REAL = {"petal_lum": 140.6, "petal_clip": 0.006, "bg_clip": 0.100,
         "lum50": 129.9, "veg": 0.072, "petal_sat": 86.9}
 LUMA = np.array([0.2126, 0.7152, 0.0722])
 
