@@ -67,6 +67,6 @@ training:
   solver_gamma:      0.1
 
 system:
-  device:    "cuda:1"
+  device:    "cuda:0"
   seed:      42
   use_wandb: false

@@ -25,4 +25,4 @@ model:
   roi_batch_size_per_image: 512
 
 system:
-  device: "cuda:1"
+  device: "cuda:0"

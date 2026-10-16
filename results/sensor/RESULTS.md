@@ -113,3 +113,34 @@ in-mask clipping to 0.000) while the refitted gain of 1.005 gives that up. It
 did not lose ground; it gained 0.23 segm AP, which is to say it did not move.
 The exposure the old gain was correcting is a render-time quantity, and the
 profile was only ever able to darken already-clipped pixels, not restore them.
+
+## Portrait framing with the ratio-selected pool: a regression, from the background
+
+Three arms on one render (`ds_basler_framed`): portrait 4608x5328 frame, the
+`basler_sky` pool chosen on sky-band/ambient ratio, aim height 1900-2200 mm,
+exposure solved per sky on background clipping. They differ only in what is
+applied to the pixels afterwards. Same 56 training poses and seed as the sky
+arm, 2147 training tiles against its 1821.
+
+```
+                        bbox AP   AP50   AP75     segm AP   AP50   AP75
+basler sky base           13.07   36.79   5.90      15.59   39.12   9.65
+basler sky sensor         12.58   36.75   5.42      16.69   40.27  12.07
+basler framed base        11.80   31.48   6.71       8.89   25.83   4.19
+basler framed optics      12.96   34.20   6.85       9.45   27.09   4.26
+basler framed sensor      11.53   31.89   5.26      10.60   29.14   5.68
+```
+
+Boxes hold, masks halve, in all three. Ruled out: blossom scale (instance area
+p50 778 px against real 710 and sky 757), mask shape (mask/bbox fill p50 0.532
+against sky 0.519) and box/mask consistency. What changed is visible in a
+tile sheet: the framed tiles are mostly flat, near-white sky with a few sparse
+twigs, where the real tiles are dense canopy and the sky arm's backgrounds
+varied. Blossoms silhouetted against blank sky teach plausible boxes and
+shrunken masks -- the prediction overlays show the framed models' masks sitting
+inside the petals where the sky arm's reach the edges.
+
+The selection matched a frame-wide statistic, the background sky fraction by
+tile row, and the per-tile content went wrong while it did. Framing itself is
+untested in isolation: it changed together with the pool, the aim height and
+the exposure solve.
