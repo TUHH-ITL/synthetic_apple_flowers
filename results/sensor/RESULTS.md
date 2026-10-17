@@ -144,3 +144,59 @@ The selection matched a frame-wide statistic, the background sky fraction by
 tile row, and the per-tile content went wrong while it did. Framing itself is
 untested in isolation: it changed together with the pool, the aim height and
 the exposure solve.
+
+## Fair artist-vs-procedural rerun: the artist library still loses on real
+
+Every earlier artist arm rendered an orchard built before the petal-material
+and sepal-angle fixes (`5c5da08`), and opened its full-bloom petals to 72
+degrees where the procedural ones lie about flat, so none of them tested the
+artist library as it stands. This pair (`results/fair_v3/`) rebuilds both
+orchards from scratch (1 tree, 70 clusters, 500 variants, seed 42) and renders
+both on the sky arm's recipe (landscape frame, `basler` pool, default aim and
+exposure, 70 poses, seed 42), with three changes applied to both arms:
+
+* artist variants drawn from three variation tiers (80 % mild, 10 % medium,
+  10 % extreme shape-key spread) with full bloom opened to a flat saucer;
+* a per-flower petal tint drawn from the real Basler petal colour, fitted per
+  arm against that arm's own untinted render, open flowers and buds separately,
+  and refined against a tinted render. Final petal colour in (log R/G, log B/G),
+  large open instances: real +0.43 / -0.33, procedural +0.42 / -0.34, artist
+  +0.44 / -0.35. Buds: real +1.06 / -0.31, procedural +1.22 / -0.13, artist
+  +0.97 / -0.13 -- both left 0.18 too blue in v, where further albedo cuts
+  stopped moving it;
+* sepals labelled only where they lie in front of their own flower's petals,
+  found by a second, sepal-hidden segmentation pass per pose. On a 2-pose
+  check this drops sepal tips poking between petals and round buds: total mask
+  area -2.6 %.
+
+Training sets matched at 1830 tiles (artist 27556 instances, procedural 22210).
+
+```
+                        bbox AP   AP50   AP75     segm AP   AP50   AP75   val bbox/segm
+basler sky base           13.07   36.79   5.90      15.59   39.12   9.65
+fair procedural           12.04   34.34   5.09      17.12   41.43  12.52    43.4 / 52.0
+fair artist                7.41   23.91   2.57      12.19   31.18   8.15    52.7 / 62.2
+old scen procedural       11.08   31.49   4.57      15.60   37.73  11.09
+old scen artist            5.81      -      -       12.49      -      -
+```
+
+The artist arm gained 1.6 bbox AP over its pre-fix version and nothing on
+masks; the procedural arm gained 1.0 / 1.5. The gap is as wide as before, and
+the pattern is the old one: the artist model is the better model on its own
+synthetic validation set by ten points and the worse one on real tiles by
+five. Whatever the artist flowers teach does not transfer; the comparison is
+now fair on materials, opening angle, colour and mask convention, so it is
+not any of those.
+
+The fair procedural arm sets the best Basler segm AP so far, 17.12, mostly in
+AP75 (12.52 against the sky arm's 9.65): tighter masks. It differs from the sky
+arm in three ways at once -- fixed materials, tints, the sepal rule -- so
+which of them moved it is not separated, and every number here is a single
+seed.
+
+Unchanged in both arms: buds are 35-40 % of rendered instances against about
+12 % of the real ones.
+
+The artist run first crashed at its first evaluation with CUDA OOM: detectron2
+synchronises the default device during evaluation, which was cuda:0 and busy
+with the procedural run. It was rerun under `CUDA_VISIBLE_DEVICES=1`.

@@ -59,6 +59,15 @@ STAGE_RANGES = {
 
 STAGE_DISTRIBUTION = (("pink_bud", 0.20), ("early_bloom", 0.40), ("full_bloom", 0.40))
 
+# How far each flower's random shape-key draws may stray from the delivered
+# rest shape, as (tier, share of the library, spread). Every flower used to be
+# drawn across the artist's whole authored range, which made the odd, heavily
+# twisted or ruffled blade as common as an ordinary one. Real blossoms are
+# mostly ordinary with a tail of odd ones, so most variants now stay near the
+# rest pose and a tenth each go to medium and to the full range. The extreme
+# tier is exactly the old behaviour.
+VARIATION_TIERS = (("mild", 0.80, 0.35), ("medium", 0.10, 0.65), ("extreme", 0.10, 1.0))
+
 # Keys authored by scripts/add_part_shape_keys.py, which the delivery lacks.
 SEPAL_REFLEX = "sepal_reflex"
 PEDICEL_BEND = "pedicel_bend"
@@ -210,7 +219,7 @@ def _assign_material(obj, material):
     obj.data.materials.append(material)
 
 
-def _build_variant(parts, variant_id, stage, collection, rng):
+def _build_variant(parts, variant_id, stage, collection, rng, tier="extreme", spread=1.0):
     """Assemble one flower and return it in the library's variant format."""
     from .flower_generator import create_material
     from .material_setup import create_petal_material, normalise_petal_uv
@@ -262,9 +271,7 @@ def _build_variant(parts, variant_id, stage, collection, rng):
     rim_z = _ab.RECEPTACLE_RIM_Y
     rim_r = _ab.RECEPTACLE_RIM_R
 
-    petal_tilt = math.radians(
-        -4.0 + 76.0 * max(stage, _ab.PETAL_TILT_FLOOR_STAGE)
-    )
+    petal_tilt = _ab.petal_tilt(stage)
     bud_scale = rng.uniform(*_ab.PETAL_SCALE_BUD_RANGE)
     flower_scale = min(1.0, bud_scale + (1.0 - bud_scale) * stage / _ab.PETAL_GROWN)
     slack = 0.2 + 0.8 * stage
@@ -278,7 +285,7 @@ def _build_variant(parts, variant_id, stage, collection, rng):
                 petal_tilt + rng.uniform(-0.07, 0.07) * slack,
                 roll=rng.uniform(-0.05, 0.05) * slack,
                 scale=(flower_scale * rng.uniform(0.96, 1.04),) * 3,
-                keys=_ab.petal_keys(rng, stage),
+                keys=_ab.petal_keys(rng, stage, spread),
             )
         )
         normalise_petal_uv(built["petals"][-1].data)
@@ -306,7 +313,10 @@ def _build_variant(parts, variant_id, stage, collection, rng):
             )
         )
         _assign_material(built["sepals"][-1], sepal_material)
-    _share_keyed_mesh(built["sepals"], {SEPAL_REFLEX: stage * rng.uniform(0.25, 1.0)})
+    _share_keyed_mesh(
+        built["sepals"],
+        {SEPAL_REFLEX: stage * (0.625 + (rng.uniform(0.25, 1.0) - 0.625) * spread)},
+    )
 
     if stage > _ab.BUD_STAGE:
         filament_scale = _ab.FILAMENT_SCALE * (0.55 + 0.45 * stage)
@@ -392,7 +402,12 @@ def _build_variant(parts, variant_id, stage, collection, rng):
             "sepals": built["sepals"],
             "stamens": built["stamens"],
         },
-        "params": {"stage": stage_name_for(stage), "stage_scalar": stage},
+        "params": {
+            "stage": stage_name_for(stage),
+            "stage_scalar": stage,
+            "variation": tier,
+            "spread": spread,
+        },
     }
 
 
@@ -430,14 +445,30 @@ def generate_artist_flower_library(num_variants=30, library_path=None, seed=0):
     variant_id = 0
     for stage_name, count in counts:
         low, high = STAGE_RANGES[stage_name]
-        for _ in range(count):
+        for tier, spread in _tier_plan(count, rng):
             variants.append(
                 _build_variant(
-                    parts, variant_id, rng.uniform(low, high), collection, rng
+                    parts, variant_id, rng.uniform(low, high), collection, rng,
+                    tier=tier, spread=spread,
                 )
             )
             variant_id += 1
     return variants
+
+
+def _tier_plan(count, rng):
+    """Exact tier shares for one stage's variants, in shuffled order.
+
+    Allotted per stage rather than drawn per flower, so the shares hold within
+    every stage and do not drift with a small library.
+    """
+    plan = []
+    for tier, share, spread in VARIATION_TIERS[1:]:
+        plan += [(tier, spread)] * round(count * share)
+    mild = VARIATION_TIERS[0]
+    plan += [(mild[0], mild[2])] * (count - len(plan))
+    rng.shuffle(plan)
+    return plan
 
 
 class ArtistFlowerLibrary:
@@ -465,6 +496,9 @@ class ArtistFlowerLibrary:
             print(f"\nAssembled {len(self.variants)} flowers from artist parts:")
             for stage, group in self.variants_by_stage.items():
                 print(f"  {stage:15s}: {len(group):3d} variants")
+            for tier, _, spread in VARIATION_TIERS:
+                n = sum(v["params"]["variation"] == tier for v in self.variants)
+                print(f"  variation {tier:8s} (spread {spread:.2f}): {n:3d}")
         return self.variants
 
     def get_random_variant(self, stage_preference=None):

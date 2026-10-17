@@ -290,6 +290,46 @@ PETAL_TINT = {
 }
 
 
+def _flower_tint(nodes, links, location):
+    """Per-flower tint factor, read off the object the petals were joined into.
+
+    The renderer gives every placed flower its own colour by writing
+    `petal_tint_log` -- the natural log of an RGB multiplier -- onto the joined
+    flower object, drawn from the measured real petal distribution. Storing the
+    log rather than the factor is what makes a flower without the property
+    safe: an absent attribute reads as zero, exp(0) is 1, and the material
+    renders exactly as it did before the property existed.
+    """
+    attribute = nodes.new("ShaderNodeAttribute")
+    attribute.attribute_type = "OBJECT"
+    attribute.attribute_name = "petal_tint_log"
+    attribute.location = (location[0] - 600, location[1])
+    split = nodes.new("ShaderNodeSeparateXYZ")
+    split.location = (location[0] - 450, location[1])
+    links.new(attribute.outputs["Vector"], split.inputs["Vector"])
+    combine = nodes.new("ShaderNodeCombineColor")
+    combine.location = (location[0] - 150, location[1])
+    for i, (axis, channel) in enumerate((("X", "Red"), ("Y", "Green"), ("Z", "Blue"))):
+        exp = nodes.new("ShaderNodeMath")
+        exp.operation = "EXPONENT"
+        exp.location = (location[0] - 300, location[1] - 60 * i)
+        links.new(split.outputs[axis], exp.inputs[0])
+        links.new(exp.outputs["Value"], combine.inputs[channel])
+    return combine.outputs["Color"]
+
+
+def _multiply(nodes, links, colour, factor, location):
+    """Multiply a colour socket by a factor socket, returning the result socket."""
+    node = nodes.new("ShaderNodeMix")
+    node.data_type = "RGBA"
+    node.blend_type = "MULTIPLY"
+    node.inputs["Factor"].default_value = 1.0
+    node.location = location
+    links.new(colour, node.inputs["A"])
+    links.new(factor, node.inputs["B"])
+    return node.outputs["Result"]
+
+
 def create_petal_material(pink_level="medium"):
     """Create PBR petal material with translucency.
 
@@ -417,7 +457,6 @@ def create_petal_material(pink_level="medium"):
         node_hue_sat.inputs["Saturation"].default_value = random.uniform(0.95, 1.05)
         node_hue_sat.inputs["Value"].default_value = 1.0
         links.new(node_color_boost.outputs["Color"], node_hue_sat.inputs["Color"])
-        links.new(node_hue_sat.outputs["Color"], node_bsdf.inputs["Base Color"])
     else:
         node_hue_sat = nodes.new("ShaderNodeHueSaturation")
         node_hue_sat.location = (-200, 400)
@@ -425,7 +464,12 @@ def create_petal_material(pink_level="medium"):
         node_hue_sat.inputs["Saturation"].default_value = random.uniform(0.95, 1.05)
         node_hue_sat.inputs["Value"].default_value = 1.0
         links.new(node_tint.outputs["Color"], node_hue_sat.inputs["Color"])
-        links.new(node_hue_sat.outputs["Color"], node_bsdf.inputs["Base Color"])
+
+    flower_tint = _flower_tint(nodes, links, (0, 650))
+    links.new(
+        _multiply(nodes, links, node_hue_sat.outputs["Color"], flower_tint, (100, 400)),
+        node_bsdf.inputs["Base Color"],
+    )
 
     node_normal_map = nodes.new("ShaderNodeNormalMap")
     node_normal_map.location = (0, -200)
@@ -474,7 +518,12 @@ def create_petal_material(pink_level="medium"):
 
     node_translucent = nodes.new("ShaderNodeBsdfTranslucent")
     node_translucent.location = (200, -400)
-    links.new(node_multiply.outputs["Result"], node_translucent.inputs["Color"])
+    # Light through a petal takes on the petal's colour, so the per-flower
+    # tint goes on the transmitted light too, not only the reflected.
+    links.new(
+        _multiply(nodes, links, node_multiply.outputs["Result"], flower_tint, (0, -500)),
+        node_translucent.inputs["Color"],
+    )
 
     node_add_shader = nodes.new("ShaderNodeAddShader")
     node_add_shader.location = (600, 0)

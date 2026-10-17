@@ -344,6 +344,27 @@ def _parse_args():
              "canopy, and so how much sky the background holds.",
     )
     parser.add_argument(
+        "--sepal-label", default="occluding", choices=["occluding", "all"],
+        help="'occluding' labels a sepal pixel only where the flower's own "
+             "petals lie behind it, which is how the real masks were traced: "
+             "round the petals, taking in a sepal only where it crosses in "
+             "front of one. 'all' labels every visible sepal pixel, as every "
+             "build before this flag did.",
+    )
+    parser.add_argument(
+        "--petal-tint", default=None,
+        help="JSON of per-stage petal chroma mixtures (scripts/analysis/"
+             "fit_petal_tint.py). Each flower draws its own tint from its "
+             "stage's mixture; without it every flower keeps its material's "
+             "stage tint.",
+    )
+    parser.add_argument(
+        "--full-resolution", type=int, nargs=2, metavar=("W", "H"), default=None,
+        help="Virtual full image size, overriding the scenario's. 5328 4608 "
+             "reproduces the landscape Basler frame every arm before the "
+             "portrait fix was rendered with.",
+    )
+    parser.add_argument(
         "--view-transform", default=None,
         help="Blender view transform, overriding the default 'Standard'. "
              "'Standard' clips hard at 255 and was calibrated to match the "
@@ -432,6 +453,10 @@ def _parse_args():
         CONFIG["view_transform"] = args.view_transform
     if args.aim_height is not None:
         CONFIG["aim_height_range"] = tuple(args.aim_height)
+    if args.full_resolution is not None:
+        CONFIG["full_resolution"] = tuple(args.full_resolution)
+    CONFIG["petal_tint"] = args.petal_tint
+    CONFIG["sepal_label"] = args.sepal_label
     CONFIG["fixed_hdri"] = args.hdri
     CONFIG["transparent_bg"] = args.transparent_bg
 
@@ -918,6 +943,161 @@ def get_all_flowers():
     return flowers
 
 
+def _petal_stage_group(obj):
+    """'bud' or 'open', read off the petal material the flower was built with.
+
+    Both flower libraries pick the petal material by stage -- heavy for a pink
+    bud, light or white once it opens -- so the material name carries the stage
+    through the join, which drops every other trace of it.
+    """
+    for slot in obj.material_slots:
+        if slot.material and slot.material.name.startswith("FlowerPetal_heavy"):
+            return "bud"
+    return "open"
+
+
+def apply_petal_tints(flower_map, path, seed):
+    """Give every flower its own petal tint, drawn from a measured distribution.
+
+    The draw is an offset in (u, v) = (log R/G, log B/G), which is what a
+    per-channel albedo multiplier moves regardless of the light. It is written
+    as the log RGB factor the petal material reads, normalised to unit
+    luminance so the tint changes hue and saturation and leaves brightness to
+    the exposure.
+    """
+    import json
+
+    spec = json.load(open(path))
+    rng = np.random.default_rng(None if seed is None else seed + 7919)
+    written = {"bud": [], "open": []}
+    for name, flower in flower_map.items():
+        obj = flower.blender_obj
+        group = _petal_stage_group(obj)
+        components = spec[group]["components"]
+        weights = np.array([c["weight"] for c in components], float)
+        pick = components[rng.choice(len(components), p=weights / weights.sum())]
+        du, dv = rng.multivariate_normal(pick["mean"], pick["cov"])
+        factor = np.exp([du, 0.0, dv])
+        luminance = float(factor @ np.array([0.2126, 0.7152, 0.0722]))
+        obj["petal_tint_log"] = [float(x) for x in np.array([du, 0.0, dv]) - np.log(luminance)]
+        written[group].append((du, dv))
+    for group, draws in written.items():
+        if draws:
+            d = np.array(draws)
+            print(f"  ✓ Petal tints [{group}]: {len(d)} flowers, du {d[:, 0].mean():+.3f} "
+                  f"sd {d[:, 0].std():.3f}, dv {d[:, 1].mean():+.3f} sd {d[:, 1].std():.3f}")
+
+
+# Joined sepal objects, one per flower, when sepals are labelled only where
+# they occlude their own petals. They are background in every segmap and are
+# hidden for the second segmentation pass that finds what lies behind them.
+SEPAL_OBJECTS = []
+
+
+def _join_sepals(flower_empty):
+    """Join one flower's sepals into a single background object of their own."""
+    sepals = [
+        child for child in flower_empty.children
+        if child.type == "MESH" and "_Sepal" in child.name
+    ]
+    if not sepals:
+        return
+    meshes = bproc.object.get_all_mesh_objects()
+    first = bproc.filter.one_by_attr(meshes, "name", sepals[0].name)
+    if first is None:
+        return
+    others = [
+        o for o in (bproc.filter.one_by_attr(meshes, "name", c.name) for c in sepals[1:])
+        if o is not None
+    ]
+    if others:
+        first.join_with_other_objects(others)
+    first.set_cp("category_id", 0)
+    first.set_cp("flower_name", flower_empty.name)
+    SEPAL_OBJECTS.append(first.blender_obj)
+
+
+def _label_occluding_sepals(all_data, start, tiles):
+    """Give each flower the sepal pixels that lie in front of its own petals.
+
+    The real masks were traced round the petals: a sepal is inside the outline
+    where it crosses in front of a petal, and outside it where its tip sticks
+    out past the petals or hangs below the flower. Which of the two a visible
+    sepal pixel is depends on what is behind it, which one render cannot say.
+    So the pose's tiles are rendered again with every sepal hidden, at one
+    sample since only the index pass is read, and a sepal pixel joins its
+    flower's mask exactly where that second pass shows the same flower there.
+    Sepals in front of another flower stay unlabelled, as they would be by
+    hand.
+
+    Hiding and showing the sepals forces a scene sync, so this runs once per
+    pose over all of its tiles rather than once per tile.
+    """
+    import bpy
+
+    for obj in SEPAL_OBJECTS:
+        obj.hide_render = True
+    bproc.renderer.set_max_amount_of_samples(1)
+    bproc.renderer.set_denoiser(None)
+    failed = 0
+    moved = 0
+    try:
+        for offset, (x_start, y_start, x_end, y_end) in enumerate(tiles):
+            setup_camera_for_tile(x_start, y_start, x_end, y_end)
+            try:
+                behind = bproc.renderer.render()
+            except ValueError:
+                failed += 1
+                continue
+            moved += _merge_sepal_pixels(
+                all_data, start + offset,
+                behind["instance_segmaps"][0], behind["instance_attribute_maps"][0],
+            )
+    finally:
+        for obj in SEPAL_OBJECTS:
+            obj.hide_render = False
+        bproc.renderer.set_max_amount_of_samples(CONFIG["samples"])
+        bproc.renderer.set_denoiser("OPTIX" if CONFIG["use_denoising"] else None)
+        bpy.context.view_layer.update()
+    return moved, failed
+
+
+def _merge_sepal_pixels(all_data, index, behind_map, behind_attributes):
+    """Reassign one tile's occluding sepal pixels to their flower's instance."""
+    instance_map = all_data["instance_segmaps"][index]
+    category_map = all_data["category_id_segmaps"][index]
+    attributes = all_data["instance_attribute_maps"][index]
+
+    body = {
+        a["flower_name"]: a for a in attributes
+        if a.get("flower_name") and "_Sepal" not in a["name"]
+    }
+    sepals = [
+        a for a in attributes
+        if "_Sepal" in a["name"] and a.get("flower_name") in body
+    ]
+    if not sepals:
+        return 0
+
+    codes = {name: i + 1 for i, name in enumerate(body)}
+    lookup = np.zeros(int(behind_map.max()) + 1, dtype=np.int32)
+    for a in behind_attributes:
+        if a.get("flower_name") in codes and "_Sepal" not in a["name"]:
+            lookup[a["idx"]] = codes[a["flower_name"]]
+    behind_flower = lookup[behind_map]
+
+    moved = 0
+    for sepal in sepals:
+        owner = body[sepal["flower_name"]]
+        pixels = (instance_map == sepal["idx"]) & (behind_flower == codes[sepal["flower_name"]])
+        count = int(pixels.sum())
+        if count:
+            instance_map[pixels] = owner["idx"]
+            category_map[pixels] = owner["category_id"]
+            moved += count
+    return moved
+
+
 def join_all_flower_petals():
     """Join each flower's petal meshes into a single mesh for segmentation.
 
@@ -950,10 +1130,14 @@ def join_all_flower_petals():
         # convention where only the visible flower head is labelled (not the
         # connecting stem to the branch). Object names follow the pattern
         # "Flower_NNN_<Part>[_idx]".
+        separate_sepals = CONFIG.get("sepal_label") == "occluding"
         petal_meshes = [
             child for child in flower_empty.children
             if child.type == "MESH" and "_Pedicel" not in child.name
+            and not (separate_sepals and "_Sepal" in child.name)
         ]
+        if separate_sepals:
+            _join_sepals(flower_empty)
 
         if not petal_meshes:
             continue
@@ -986,6 +1170,11 @@ def join_all_flower_petals():
             if other_petals:
                 first_petal.join_with_other_objects(other_petals)
 
+        # Carried into the attribute maps so the saved dataset can say which
+        # instances are buds; the colour fit needs the render's own stage
+        # groups, and grouping render instances by size the way the real ones
+        # must be grouped puts the large render buds among the open flowers.
+        first_petal.set_cp("petal_group", _petal_stage_group(first_petal.blender_obj))
         flower_map[flower_empty.name] = first_petal
 
     print(f"  ✓ Joined petals for {len(flower_map)} flowers")
@@ -1280,6 +1469,8 @@ def generate_dataset():
     all_flowers = get_all_flowers()
 
     flower_map = join_all_flower_petals()
+    if CONFIG.get("petal_tint"):
+        apply_petal_tints(flower_map, CONFIG["petal_tint"], CONFIG.get("seed"))
 
     # Pick the sky pool that matches the domain being rendered for. The old
     # flat "hdri_files" list is kept as the fallback so an older config still
@@ -1308,11 +1499,12 @@ def generate_dataset():
     # come through as Flower_036_Petal_*, and nothing in the attribute map says
     # which blossom a petal belongs to without this.
     bproc.renderer.enable_segmentation_output(
-        map_by=["category_id", "instance", "name", "flower_name"],
+        map_by=["category_id", "instance", "name", "flower_name", "petal_group"],
         default_values={
             "category_id": 0,  # background
             "name": "background",
             "flower_name": "",
+            "petal_group": "",
         },
     )
 
@@ -1383,6 +1575,8 @@ def generate_dataset():
             bproc.utility.reset_keyframes()
             continue
 
+        pose_start = len(all_data["instance_segmaps"])
+        pose_tiles = []
         for tile_idx, (
             tile_x, tile_y, x_start, y_start, x_end, y_end, flowers_in_tile,
         ) in enumerate(tiles_with_flowers):
@@ -1415,6 +1609,7 @@ def generate_dataset():
             all_data["category_id_segmaps"].extend(tile_data["category_id_segmaps"])
             all_data["instance_segmaps"].extend(tile_data["instance_segmaps"])
             all_data["instance_attribute_maps"].extend(tile_data["instance_attribute_maps"])
+            pose_tiles.append((x_start, y_start, x_end, y_end))
 
             all_data["tile_metadata"].append(
                 {
@@ -1449,6 +1644,11 @@ def generate_dataset():
 
             if (tile_idx + 1) % 10 == 0 or tile_idx == len(tiles_with_flowers) - 1:
                 print(f"      Rendered {tile_idx + 1}/{len(tiles_with_flowers)} tiles")
+
+        if CONFIG.get("sepal_label") == "occluding" and pose_tiles and SEPAL_OBJECTS:
+            moved, failed = _label_occluding_sepals(all_data, pose_start, pose_tiles)
+            print(f"      Sepals: {moved} px in front of own petals labelled"
+                  + (f", {failed} tiles without a second pass" if failed else ""))
 
         bproc.utility.reset_keyframes()
 
@@ -1590,6 +1790,29 @@ def generate_dataset():
         )
     print(f"  Saved tile metadata: {tile_metadata_path} "
           f"({len(all_data['tile_metadata'])} tiles)")
+
+    # The COCO writer keeps nothing but category and mask, so the stage group
+    # of each flower instance goes alongside, keyed by tile and bbox -- the
+    # writer derives its bbox from the same instance mask.
+    petal_groups = []
+    for frame, (segmap, attrs) in enumerate(
+        zip(data["instance_segmaps"], data["instance_attribute_maps"]),
+    ):
+        for attr in attrs:
+            if attr.get("category_id") != 1 or not attr.get("petal_group"):
+                continue
+            ys, xs = np.nonzero(segmap == attr["idx"])
+            if len(xs) == 0:
+                continue
+            petal_groups.append({
+                "frame": frame,
+                "bbox": [int(xs.min()), int(ys.min()),
+                         int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)],
+                "area": int(len(xs)),
+                "petal_group": attr["petal_group"],
+            })
+    with open(output_dir / "petal_groups.json", "w") as f:
+        json.dump(petal_groups, f)
 
     # bproc COCO writer requires frame_start/frame_end to match the data length.
     scene.frame_start = 0

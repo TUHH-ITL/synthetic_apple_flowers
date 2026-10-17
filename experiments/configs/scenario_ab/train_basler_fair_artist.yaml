@@ -1,0 +1,43 @@
+# FAIR ARTIST-VS-PROCEDURAL RERUN, artist arm. Both arms share everything but the
+# flower meshes: the sky arm's recipe (landscape 5328x4608 frame, measured
+# 'basler' sky pool, default aim and exposure, 70 poses, seed 42), fresh
+# orchards built after the petal-material and sepal-angle fixes, per-flower
+# petal tints fitted to the real Basler petal colour for this arm's own render
+# (results/colour/petal_tint_basler_artist.json), and sepals labelled only where they
+# lie in front of their own flower's petals, as the real masks were traced.
+# The earlier artist arms rendered pre-fix orchards, so they never tested the
+# artist library as it now stands.
+
+experiment:
+  name: "fair_basler_artist_train"
+  batch_name: "fairartist"
+
+paths:
+  batch_root: "/home/workstation/oskar/synthetic_apple_flowers/data/processed/fair_basler_artist"
+  output_dir: "/home/workstation/oskar/synthetic_apple_flowers/results/fair_basler_artist/train"
+  pretrained_weights: null
+
+datasets:
+  train: "synthetic_train"
+  val:   "synthetic_val"
+
+model:
+  config_file: "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml"
+  num_classes: 1
+
+training:
+  max_iter:          8000
+  warmup_iter:       300
+  batch_size:        8
+  base_lr:           0.0025
+  roi_batch_size:    512
+  weight_decay:      0.0001
+  eval_period:       1000
+  checkpoint_period: 4000
+  solver_steps_ratio: [0.6667, 0.8889]
+  solver_gamma:      0.1
+
+system:
+  device:    "cuda:0"  # run under CUDA_VISIBLE_DEVICES=1: detectron2 evaluation synchronises the default device, so a run on cuda:1 OOMs at eval when cuda:0 is busy
+  seed:      42
+  use_wandb: false

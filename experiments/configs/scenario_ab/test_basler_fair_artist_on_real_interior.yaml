@@ -1,0 +1,22 @@
+# Scores the fair-rerun artist model on the real Basler interior tiles, the same
+# split as every earlier Basler arm (sky: 13.07 bbox / 15.59 segm).
+
+paths:
+  batch_root:    "/home/workstation/oskar/synthetic_apple_flowers/data/processed/basler_batch"
+  model_weights: "/home/workstation/oskar/synthetic_apple_flowers/results/fair_basler_artist/train/model_final.pth"
+  output_dir:    "/home/workstation/oskar/synthetic_apple_flowers/results/fair_basler_artist/test_on_real_interior"
+
+experiment:
+  name: "fair_basler_artist_on_real_interior"
+  batch_name: "real"
+
+datasets:
+  test: "real_test_interior"
+
+model:
+  config_file: "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml"
+  num_classes: 1
+  roi_batch_size_per_image: 512
+
+system:
+  device: "cuda:0"  # run under CUDA_VISIBLE_DEVICES=1: detectron2 evaluation synchronises the default device, so a run on cuda:1 OOMs at eval when cuda:0 is busy
