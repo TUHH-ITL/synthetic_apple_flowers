@@ -264,6 +264,22 @@ HDRI_POOLS = {
         "bryanston_park_sunrise_4k.exr",
         "killesberg_park_4k.exr",
     ],
+    # Nine Poly Haven skies picked by eye against the real Basler frames,
+    # which show blue sky and hard shadows in many tiles where both pools
+    # above are overcast or sunless. Not selected on any measurement; they
+    # span sky-band/ambient ratio 0.08 to 1.58 and include two with a sun
+    # disc (whipple_creek_gazebo, lush_dirt_path).
+    "basler_polyhaven": [
+        "roof_garden_4k.exr",
+        "whipple_creek_gazebo_4k.exr",
+        "overcast_soil_puresky_4k.exr",
+        "mud_road_puresky_4k.exr",
+        "evening_road_01_puresky_4k.exr",
+        "lush_dirt_path_4k.exr",
+        "nature_reserve_forest_4k.exr",
+        "river_walk_1_4k.exr",
+        "monks_forest_4k.exr",
+    ],
 }
 
 SCENARIOS = {
@@ -404,6 +420,15 @@ def _parse_args():
              "images, 'mixed' draws from both.",
     )
     parser.add_argument(
+        "--pose-range", type=int, nargs=2, default=None, metavar=("START", "END"),
+        help="Render only poses START..END-1 of --num-images. Every pose is "
+             "still drawn -- camera, sky, exposure, tile choice -- so the "
+             "random stream and the poses rendered are exactly those of a "
+             "full run, and slices merged with merge_render_chunks.py equal "
+             "one. Exists because the artist scene leaks host memory per pose "
+             "and a 70-pose run segfaults or hangs at 80 GB before it ends.",
+    )
+    parser.add_argument(
         "--hdri-pool", default=None, choices=sorted(HDRI_POOLS),
         help="Measured HDRI pool to draw from, overriding the scenario's. A "
              "pool is a named selection with a recorded criterion, so naming "
@@ -439,6 +464,8 @@ def _parse_args():
         CONFIG.pop("hdri_pool", None)
     if args.hdri_pool:
         CONFIG["hdri_pool"] = args.hdri_pool
+    if args.pose_range:
+        CONFIG["pose_range"] = tuple(args.pose_range)
     if args.raw_masks:
         CONFIG["mask_close_frac"] = 0.0
         CONFIG["mask_min_satellite_px"] = 0
@@ -569,6 +596,26 @@ HDRI_SKY_MEAN = {
 # Roughly the median of the pool, so most skies keep a strength near 1.0.
 TARGET_SKY_MEAN = 0.105
 
+# The table above was measured with classify_hdris.sky_stats, which takes the
+# first half of Blender's pixel buffer -- and Blender stores images bottom row
+# first, so that half is the ground, not the sky. It equalises ground
+# brightness. For the skies it was built on that was serviceable, but the
+# puresky probes have a bright synthetic ground (mean 0.22-0.54 against
+# 0.02-0.18) and would come out at strength ~0.2, about 8x darker than the
+# rest. The skies below are therefore normalised on the true upper hemisphere,
+# with the target set to the median effective sky brightness the 'basler'
+# pool reaches under the old rule (killesberg 1.70, flower_hillside 1.38,
+# river_alcove 1.12, dreifaltigkeitsberg 0.77), so the exposure range still
+# fits. The old entries are left as they are to keep earlier arms comparable.
+HDRI_SKY_UPPER_MEAN = {
+    "roof_garden_4k.exr": 1.603, "whipple_creek_gazebo_4k.exr": 1.622,
+    "overcast_soil_puresky_4k.exr": 1.437, "mud_road_puresky_4k.exr": 0.563,
+    "evening_road_01_puresky_4k.exr": 1.028, "lush_dirt_path_4k.exr": 1.185,
+    "nature_reserve_forest_4k.exr": 1.204, "river_walk_1_4k.exr": 1.658,
+    "monks_forest_4k.exr": 0.594,
+}
+TARGET_SKY_UPPER_MEAN = 1.25
+
 
 def setup_hdri(hdri_filename):
     """Set up HDRI environment lighting."""
@@ -580,7 +627,9 @@ def setup_hdri(hdri_filename):
 
     strength = 1.0
     mean = HDRI_SKY_MEAN.get(hdri_filename)
-    if mean:
+    if hdri_filename in HDRI_SKY_UPPER_MEAN:
+        strength = TARGET_SKY_UPPER_MEAN / HDRI_SKY_UPPER_MEAN[hdri_filename]
+    elif mean:
         strength = TARGET_SKY_MEAN / mean
     bproc.world.set_world_background_hdr_img(str(hdri_path), strength=strength)
     print(f"  ✓ HDRI: {hdri_filename} (strength {strength:.2f})")
@@ -994,7 +1043,29 @@ def apply_petal_tints(flower_map, path, seed):
 SEPAL_OBJECTS = []
 
 
-def _join_sepals(flower_empty):
+def _join_parts(parts, join_scene, merged_away):
+    """Join mesh parts into the first one, inside `join_scene`.
+
+    The parts merged into the first stay linked to the main scene, so they are
+    appended to `merged_away` for the caller to remove.
+    """
+    import bpy
+    first = parts[0]
+    if len(parts) > 1:
+        for part in parts:
+            join_scene.collection.objects.link(part)
+        with bpy.context.temp_override(
+            scene=join_scene, view_layer=join_scene.view_layers[0],
+            object=first, active_object=first,
+            selected_objects=parts, selected_editable_objects=parts,
+        ):
+            bpy.ops.object.join()
+        join_scene.collection.objects.unlink(first)
+        merged_away.extend(parts[1:])
+    return bproc.types.MeshObject(first)
+
+
+def _join_sepals(flower_empty, join_scene, merged_away):
     """Join one flower's sepals into a single background object of their own."""
     sepals = [
         child for child in flower_empty.children
@@ -1002,16 +1073,7 @@ def _join_sepals(flower_empty):
     ]
     if not sepals:
         return
-    meshes = bproc.object.get_all_mesh_objects()
-    first = bproc.filter.one_by_attr(meshes, "name", sepals[0].name)
-    if first is None:
-        return
-    others = [
-        o for o in (bproc.filter.one_by_attr(meshes, "name", c.name) for c in sepals[1:])
-        if o is not None
-    ]
-    if others:
-        first.join_with_other_objects(others)
+    first = _join_parts(sepals, join_scene, merged_away)
     first.set_cp("category_id", 0)
     first.set_cp("flower_name", flower_empty.name)
     SEPAL_OBJECTS.append(first.blender_obj)
@@ -1124,6 +1186,15 @@ def join_all_flower_petals():
 
     print(f"\n  Joining petals for {len(flower_empties)} flowers...")
 
+    # Joining in the main scene costs ~1.4 s per flower on the procedural
+    # orchard and far more on the 5 GB artist one, because the operator
+    # rebuilds the whole scene's dependency graph each time. Joining in a
+    # scene that holds only the parts being joined takes milliseconds; that
+    # leaves the merged-away parts behind in the main scene, so they are
+    # collected and removed in one batch at the end.
+    join_scene = bpy.data.scenes.new("join_tmp")
+    merged_away = []
+
     for flower_empty in flower_empties:
         # Everything except the pedicel (flower stem) is included in the mask:
         # petals, sepals, receptacle, stamens. This matches the real-image
@@ -1137,38 +1208,16 @@ def join_all_flower_petals():
             and not (separate_sepals and "_Sepal" in child.name)
         ]
         if separate_sepals:
-            _join_sepals(flower_empty)
+            _join_sepals(flower_empty, join_scene, merged_away)
 
         if not petal_meshes:
             continue
 
-        first_petal_bpy = petal_meshes[0]
-        first_petal = bproc.filter.one_by_attr(
-            bproc.object.get_all_mesh_objects(),
-            "name",
-            first_petal_bpy.name,
-        )
-
-        if first_petal is None:
-            continue
+        first_petal = _join_parts(petal_meshes, join_scene, merged_away)
 
         # Start as background (category_id=0); updated per camera pose.
         first_petal.set_cp("category_id", 0)
         first_petal.set_cp("flower_name", flower_empty.name)
-
-        if len(petal_meshes) > 1:
-            other_petals = []
-            for petal_bpy in petal_meshes[1:]:
-                petal = bproc.filter.one_by_attr(
-                    bproc.object.get_all_mesh_objects(),
-                    "name",
-                    petal_bpy.name,
-                )
-                if petal is not None:
-                    other_petals.append(petal)
-
-            if other_petals:
-                first_petal.join_with_other_objects(other_petals)
 
         # Carried into the attribute maps so the saved dataset can say which
         # instances are buds; the colour fit needs the render's own stage
@@ -1177,6 +1226,8 @@ def join_all_flower_petals():
         first_petal.set_cp("petal_group", _petal_stage_group(first_petal.blender_obj))
         flower_map[flower_empty.name] = first_petal
 
+    bpy.data.batch_remove(merged_away)
+    bpy.data.scenes.remove(join_scene)
     print(f"  ✓ Joined petals for {len(flower_map)} flowers")
     return flower_map
 
@@ -1572,6 +1623,12 @@ def generate_dataset():
 
         if not tiles_with_flowers:
             print("    Warning: No tiles with flowers, skipping this pose")
+            bproc.utility.reset_keyframes()
+            continue
+
+        pose_range = CONFIG.get("pose_range")
+        if pose_range and not pose_range[0] <= pose_idx < pose_range[1]:
+            print(f"    Outside --pose-range {pose_range[0]}-{pose_range[1]}, not rendered")
             bproc.utility.reset_keyframes()
             continue
 

@@ -1,0 +1,42 @@
+# FAIR V4, artist arm, sky pool B. Same recipe as fair_v3 (landscape
+# 5328x4608 frame, default aim and exposure, 70 poses, seed 42, per-flower
+# petal tints from results/colour/petal_tint_basler_artist.json, sepals labelled only where
+# they occlude their own flower) with two changes: secondary flowers drawn
+# with bud weight 0.29, so ~21% of instances are buds instead of ~38%, and
+# the nine-HDRI 'basler_polyhaven' sky pool, its world strength
+# normalised on the upper hemisphere (the old rule measured the ground half).
+# A vs fair_v3 isolates the bud share; B vs A isolates the sky pool.
+
+experiment:
+  name: "fair4_basler_B_artist_train"
+  batch_name: "fair4Bartist"
+
+paths:
+  batch_root: "/home/workstation/oskar/synthetic_apple_flowers/data/processed/fair4_basler_B_artist"
+  output_dir: "/home/workstation/oskar/synthetic_apple_flowers/results/fair4_basler_B_artist/train"
+  pretrained_weights: null
+
+datasets:
+  train: "synthetic_train"
+  val:   "synthetic_val"
+
+model:
+  config_file: "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml"
+  num_classes: 1
+
+training:
+  max_iter:          8000
+  warmup_iter:       300
+  batch_size:        8
+  base_lr:           0.0025
+  roi_batch_size:    512
+  weight_decay:      0.0001
+  eval_period:       1000
+  checkpoint_period: 4000
+  solver_steps_ratio: [0.6667, 0.8889]
+  solver_gamma:      0.1
+
+system:
+  device:    "cuda:0"  # run under CUDA_VISIBLE_DEVICES=1: detectron2 evaluation synchronises the default device, so a run on cuda:1 OOMs at eval when cuda:0 is busy
+  seed:      42
+  use_wandb: false

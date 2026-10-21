@@ -200,3 +200,65 @@ Unchanged in both arms: buds are 35-40 % of rendered instances against about
 The artist run first crashed at its first evaluation with CUDA OOM: detectron2
 synchronises the default device during evaluation, which was cuda:0 and busy
 with the procedural run. It was rerun under `CUDA_VISIBLE_DEVICES=1`.
+
+## Fewer buds and the Poly Haven sky pool: buds help, the new pool helps the artist arm
+
+Two changes on top of the fair rerun (`results/fair_v4/`), each in both arms:
+
+* **A: bud share cut to ~20 %.** Secondary flowers drawn with bud weight 0.29
+  instead of 0.50 (`generate_orchard.py --secondary-bud-weight`), new orchards,
+  same `basler` pool. Rendered instances that are buds: procedural 0.21, artist
+  0.185, against 0.36-0.40 in fair v3. The real share is not pinned down: 12 %
+  from a two-component fit to the smallest 30 % of real instances, 20 % from a
+  "small and redder than the open flowers" rule; 20 % was chosen.
+* **B: A plus the nine Poly Haven skies** (`--hdri-pool basler_polyhaven`:
+  roof_garden, whipple_creek_gazebo, overcast_soil_puresky, mud_road_puresky,
+  evening_road_01_puresky, lush_dirt_path, nature_reserve_forest,
+  river_walk_1, monks_forest). World strength is normalised on each sky's mean
+  over the upper hemisphere, to 1.25, the median effective sky of the `basler`
+  pool. The old normalisation (`classify_hdris.sky_stats`) reads
+  `pixels[:height//2]`, which in Blender's bottom-row-first layout is the
+  *ground* half, so the existing pools have been equalising ground brightness;
+  dreifaltigkeitsberg, filed as diffuse, has a sun in its upper half
+  (peak/mean 92125). The `basler` pool is left on the old rule so A changes
+  only the bud share.
+
+Tints, sepal rule, frame, poses and seed as fair v3. All four training sets
+cut to 1606 tiles, the smallest arm (fair v3: 1830), with 17139 / 18361
+instances for procedural A / B and 24126 / 24960 for artist A / B.
+
+```
+                        bbox AP   AP50      segm AP   AP50   AP75   APs    APm    val segm
+fair v3 procedural        12.04   34.34      17.12   41.43  12.52   8.57  29.10    52.0
+fair v3 artist             7.41   23.91      12.19   31.18   8.15   5.77  21.67    62.2
+A procedural (20 % bud)   11.13   32.10      14.27   36.45   9.01   7.28  23.93    47.4
+A artist                   6.77   20.83      11.46   27.80   8.42   4.28  22.08    60.6
+B procedural (+PH skies)  10.44   30.67      15.23   37.74  10.57   7.23  27.73    47.0
+B artist                   7.60   25.28      14.67   37.11   9.79   7.56  25.17    58.8
+```
+
+Fewer buds made both arms worse on real tiles: procedural -2.9 segm / -0.9
+bbox, artist -0.7 / -0.6, the loss mostly in medium-size masks (procedural APm
+29.1 to 23.9). Part of it may be the 12 % smaller training set and the fewer
+instances per tile that fewer buds bring, which this pair does not separate
+from the share itself; but neither reading supports cutting buds further, and
+the rendered buds may be standing in for small real flowers of every stage.
+
+The Poly Haven pool is a wash for the procedural arm (+1.0 segm, -0.7 bbox)
+and a larger gain for the artist arm than the material fixes gave it: +3.2 segm AP, +9.3 segm
+AP50, +3.3 APs, which brings it within 0.6 segm AP of the procedural arm on
+the same pool, while its synthetic validation score fell 1.8.
+Boxes still trail by 2.8 AP.
+
+Every number is a single seed; differences under about a point should not be
+read. The best Basler segm AP stays with fair v3 procedural, 17.12.
+
+The artist renders first crashed (SIGSEGV at pose 11) and hung (80 GB, pose
+54). They were rendered as 10-pose slices with `--pose-range`, which draws all
+random state for every pose and renders only the slice, and merged with
+`scripts/merge_render_chunks.py`; a procedural slice reproduced the full run's
+masks exactly. Each artist slice peaks at 57 GB. The joining of flower parts
+was also quadratic in scene size -- a name lookup over all 55k objects per
+part, and a whole-scene dependency-graph rebuild per join, about 1.4 s per
+flower even on the procedural orchard -- and now joins inside a scratch scene:
+seconds instead of over an hour, masks unchanged.

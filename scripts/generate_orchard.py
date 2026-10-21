@@ -238,6 +238,12 @@ def _parse_args() -> argparse.Namespace:
              "count stays as it is there and comes down for Basler.",
     )
     parser.add_argument(
+        "--secondary-bud-weight", type=float, default=None,
+        help="Odds that a flower beside the king bloom is a bud (default 0.50). "
+             "This is what sets the orchard's bud share; 0.29 brings rendered "
+             "instances from about 38 %% buds to about 20 %%.",
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         default=False,
@@ -649,6 +655,11 @@ if __name__ == "__main__":
         # Overridden here rather than inside random_tree_params, which is
         # importable and must not depend on an argument parser having run.
         TREE_PARAMS["leaves"] = tuple(_args.leaves)
+    if _args.secondary_bud_weight is not None:
+        from src.cluster_generator import set_secondary_bud_weight
+
+        set_secondary_bud_weight(_args.secondary_bud_weight)
+        print(f"Secondary flower bud weight: {_args.secondary_bud_weight:.2f}")
 
     trees, flowers = generate_orchard(
         clusters_per_tree=_args.clusters,

@@ -99,6 +99,22 @@ def get_pedicel_length(variant_data):
     return abs(max_z - min_z)
 
 
+# Stage odds for the flowers around the king bloom. These, not the flower
+# library's own stage split, set how many buds an orchard carries: the library
+# only decides which shapes each stage can draw from. At the original 50 % bud
+# weight about 42 % of placed flowers were buds and 36-40 % of rendered
+# instances, against an estimated 12-20 % in the real Basler tiles.
+SECONDARY_STAGE_WEIGHTS = {"pink_bud": 0.50, "early_bloom": 0.45, "full_bloom": 0.05}
+
+
+def set_secondary_bud_weight(weight):
+    """Set the secondary flowers' bud odds, keeping early:full bloom at 9:1."""
+    rest = 1.0 - weight
+    SECONDARY_STAGE_WEIGHTS.update(
+        {"pink_bud": weight, "early_bloom": rest * 0.9, "full_bloom": rest * 0.1},
+    )
+
+
 def create_realistic_cluster(flower_library, base_position, cluster_size=5):
     """Create a realistic apple flower cluster.
 
@@ -121,8 +137,7 @@ def create_realistic_cluster(flower_library, base_position, cluster_size=5):
     """
     cluster = []
 
-    # Weighted toward earlier stages for realism.
-    stage_weights = {"pink_bud": 0.50, "early_bloom": 0.45, "full_bloom": 0.05}
+    stage_weights = SECONDARY_STAGE_WEIGHTS
 
     secondary_stages = random.choices(
         list(stage_weights.keys()),
