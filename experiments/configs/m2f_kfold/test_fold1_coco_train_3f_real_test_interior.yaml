@@ -1,0 +1,15 @@
+experiment:
+  name: m2f_fold1_coco_train_3f_real_test_interior
+  batch_name: kfold1
+paths:
+  batch_root: /home/workstation/oskar/synthetic_apple_flowers/data/processed/basler_kfold/fold1
+  model_weights: /home/workstation/oskar/synthetic_apple_flowers/results/m2f_kfold/fold1_coco_train_3f/train/model_final.pth
+  output_dir: /home/workstation/oskar/synthetic_apple_flowers/results/m2f_kfold/fold1_coco_train_3f/test_real_test_interior
+datasets:
+  test: real_test_interior
+model:
+  num_classes: 1
+  num_queries: 100
+system:
+  device: cuda:0
+  use_wandb: false

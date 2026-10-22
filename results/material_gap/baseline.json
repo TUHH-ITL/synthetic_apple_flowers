@@ -1,0 +1,36 @@
+{
+  "model": "facebook/dinov2-base",
+  "n_real": 1500,
+  "sets": {
+    "real_vs_real_frames": {
+      "n": 639,
+      "probe_accuracy": 0.7151930147058824,
+      "frechet": 378.9045042500345
+    },
+    "v3_procedural": {
+      "n": 1500,
+      "probe_accuracy": 0.9906666666666666,
+      "frechet": 1258.7029559871135
+    },
+    "v3_artist": {
+      "n": 1500,
+      "probe_accuracy": 0.9959999999999999,
+      "frechet": 1344.6661028724102
+    },
+    "v4B_procedural": {
+      "n": 1500,
+      "probe_accuracy": 0.9873333333333333,
+      "frechet": 1170.3622000329897
+    },
+    "v4B_artist": {
+      "n": 1500,
+      "probe_accuracy": 0.992,
+      "frechet": 1222.14455913558
+    },
+    "recnone_procedural": {
+      "n": 1500,
+      "probe_accuracy": 0.9893333333333333,
+      "frechet": 1194.3995962876716
+    }
+  }
+}

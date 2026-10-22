@@ -1,0 +1,39 @@
+# HYPANTHIUM LABEL TEST, receptacle 'occluding'. The fair v3 procedural arm re-rendered
+# with identical images (same orchard, seed, poses, skies, tints) and only the
+# receptacle's labelling changed (--receptacle-label occluding): 'none' leaves it out of
+# every mask, 'occluding' keeps it only where it covers its own flower's petals.
+# Baseline: fair_basler_procedural, receptacle always labelled.
+
+experiment:
+  name: "fair_basler_procedural_recoccluding_train"
+  batch_name: "fairrecoccluding"
+
+paths:
+  batch_root: "/home/workstation/oskar/synthetic_apple_flowers/data/processed/fair_basler_procedural_recoccluding"
+  output_dir: "/home/workstation/oskar/synthetic_apple_flowers/results/fair_basler_procedural_recoccluding/train"
+  pretrained_weights: null
+
+datasets:
+  train: "synthetic_train"
+  val:   "synthetic_val"
+
+model:
+  config_file: "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml"
+  num_classes: 1
+
+training:
+  max_iter:          8000
+  warmup_iter:       300
+  batch_size:        8
+  base_lr:           0.0025
+  roi_batch_size:    512
+  weight_decay:      0.0001
+  eval_period:       1000
+  checkpoint_period: 4000
+  solver_steps_ratio: [0.6667, 0.8889]
+  solver_gamma:      0.1
+
+system:
+  device:    "cuda:0"
+  seed:      42
+  use_wandb: false

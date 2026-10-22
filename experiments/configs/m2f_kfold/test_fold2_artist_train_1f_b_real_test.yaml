@@ -1,0 +1,15 @@
+experiment:
+  name: m2f_fold2_artist_train_1f_b_real_test
+  batch_name: kfold2
+paths:
+  batch_root: /home/workstation/oskar/synthetic_apple_flowers/data/processed/basler_kfold/fold2
+  model_weights: /home/workstation/oskar/synthetic_apple_flowers/results/m2f_kfold/fold2_artist_train_1f_b/train/model_final.pth
+  output_dir: /home/workstation/oskar/synthetic_apple_flowers/results/m2f_kfold/fold2_artist_train_1f_b/test_real_test
+datasets:
+  test: real_test
+model:
+  num_classes: 1
+  num_queries: 100
+system:
+  device: cuda:0
+  use_wandb: false

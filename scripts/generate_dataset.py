@@ -368,6 +368,15 @@ def _parse_args():
              "build before this flag did.",
     )
     parser.add_argument(
+        "--receptacle-label", default="flower", choices=["flower", "occluding", "none"],
+        help="How the receptacle (hypanthium), the cup under the petals, is "
+             "labelled. 'flower' puts it in the flower's mask, as every build "
+             "before this flag did. 'occluding' treats it like a sepal under "
+             "--sepal-label occluding: labelled only where it lies in front of "
+             "its own flower's petals. 'none' leaves it out of the mask "
+             "everywhere, like the pedicel.",
+    )
+    parser.add_argument(
         "--petal-tint", default=None,
         help="JSON of per-stage petal chroma mixtures (scripts/analysis/"
              "fit_petal_tint.py). Each flower draws its own tint from its "
@@ -484,6 +493,9 @@ def _parse_args():
         CONFIG["full_resolution"] = tuple(args.full_resolution)
     CONFIG["petal_tint"] = args.petal_tint
     CONFIG["sepal_label"] = args.sepal_label
+    CONFIG["receptacle_label"] = args.receptacle_label
+    if args.receptacle_label == "occluding" and args.sepal_label != "occluding":
+        parser.error("--receptacle-label occluding needs --sepal-label occluding")
     CONFIG["fixed_hdri"] = args.hdri
     CONFIG["transparent_bg"] = args.transparent_bg
 
@@ -1066,11 +1078,21 @@ def _join_parts(parts, join_scene, merged_away):
 
 
 def _join_sepals(flower_empty, join_scene, merged_away):
-    """Join one flower's sepals into a single background object of their own."""
+    """Join one flower's sepals into a single background object of their own.
+
+    Under --receptacle-label occluding the receptacle joins them, after the
+    sepals so the joined object keeps a sepal's name, which is what the
+    occluding-pixel pass keys on.
+    """
     sepals = [
         child for child in flower_empty.children
         if child.type == "MESH" and "_Sepal" in child.name
     ]
+    if sepals and CONFIG.get("receptacle_label") == "occluding":
+        sepals += [
+            child for child in flower_empty.children
+            if child.type == "MESH" and "_Receptacle" in child.name
+        ]
     if not sepals:
         return
     first = _join_parts(sepals, join_scene, merged_away)
@@ -1202,10 +1224,12 @@ def join_all_flower_petals():
         # connecting stem to the branch). Object names follow the pattern
         # "Flower_NNN_<Part>[_idx]".
         separate_sepals = CONFIG.get("sepal_label") == "occluding"
+        keep_receptacle = CONFIG.get("receptacle_label", "flower") == "flower"
         petal_meshes = [
             child for child in flower_empty.children
             if child.type == "MESH" and "_Pedicel" not in child.name
             and not (separate_sepals and "_Sepal" in child.name)
+            and (keep_receptacle or "_Receptacle" not in child.name)
         ]
         if separate_sepals:
             _join_sepals(flower_empty, join_scene, merged_away)

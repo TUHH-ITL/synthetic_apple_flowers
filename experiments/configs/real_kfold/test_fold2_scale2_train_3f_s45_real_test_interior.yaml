@@ -1,0 +1,15 @@
+experiment:
+  name: fold2_scale2_train_3f_s45_real_test_interior
+  batch_name: kfold2
+paths:
+  batch_root: /home/workstation/oskar/synthetic_apple_flowers/data/processed/basler_kfold/fold2
+  model_weights: /home/workstation/oskar/synthetic_apple_flowers/results/real_kfold/fold2_scale2_train_3f_s45/train/model_final.pth
+  output_dir: /home/workstation/oskar/synthetic_apple_flowers/results/real_kfold/fold2_scale2_train_3f_s45/test_real_test_interior
+datasets:
+  test: real_test_interior
+model:
+  config_file: COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml
+  num_classes: 1
+  roi_batch_size_per_image: 512
+system:
+  device: cuda:0
