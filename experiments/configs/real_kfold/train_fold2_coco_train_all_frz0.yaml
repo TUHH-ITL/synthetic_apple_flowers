@@ -1,0 +1,31 @@
+experiment:
+  name: fold2_coco_train_all_frz0
+  batch_name: kfold2
+paths:
+  batch_root: /home/workstation/oskar/synthetic_apple_flowers/data/processed/basler_kfold/fold2
+  output_dir: /home/workstation/oskar/synthetic_apple_flowers/results/real_kfold/fold2_coco_train_all_frz0/train
+  pretrained_weights: null
+datasets:
+  train: train_all
+  val: null
+model:
+  config_file: COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml
+  num_classes: 1
+  freeze_at: 0
+training:
+  max_iter: 6000
+  warmup_iter: 300
+  batch_size: 8
+  base_lr: 0.0025
+  roi_batch_size: 512
+  weight_decay: 0.0001
+  eval_period: 0
+  checkpoint_period: 6000
+  solver_steps_ratio:
+  - 0.6667
+  - 0.8889
+  solver_gamma: 0.1
+system:
+  device: cuda:0
+  seed: 42
+  use_wandb: false

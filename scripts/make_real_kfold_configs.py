@@ -41,6 +41,7 @@ SUBSETS = {"train_1f_a": (1500, 100), "train_1f_b": (1500, 100), "train_3f": (30
 # Their names carry an _s<seed> suffix.
 SEEDS = [42, 43, 44, 45, 46]
 TESTS = ["real_test_interior", "real_test"]
+SWEEP = {"lr1e3": {"lr": 0.001}, "lr5e3": {"lr": 0.005}, "it2x": {"iters": 2}, "frz0": {"freeze_at": 0}, "frz5": {"freeze_at": 5}}
 JOINT_SUBSETS = ["train_1f_a", "train_1f_b", "train_3f", "train_all"]
 MODEL = {"config_file": "COCO-InstanceSegmentation/mask_rcnn_R_50_FPN_3x.yaml", "num_classes": 1}
 
@@ -85,6 +86,36 @@ def main():
                     yaml.safe_dump(test_config(name, fold, RESULTS / name / "train/model_final.pth",
                                                RESULTS / name / f"test_{split}", split),
                                    open(CONFIGS / f"test_{name}_{split}.yaml", "w"), sort_keys=False)
+        # Fine-tuning recipe sweep: does the synthetic start's advantage depend
+        # on the recipe? COCO and procedural starts, seed 42, one change each.
+        for init in ("coco", "procedural"):
+            weights = INITS[init]
+            for variant, change in SWEEP.items():
+                for subset, (iters, warmup) in SUBSETS.items():
+                    name = f"fold{fold}_{init}_{subset}_{variant}"
+                    tr = {"max_iter": iters, "warmup_iter": warmup, "batch_size": 8, "base_lr": 0.0025,
+                          "roi_batch_size": 512, "weight_decay": 0.0001, "eval_period": 0,
+                          "checkpoint_period": iters, "solver_steps_ratio": [0.6667, 0.8889], "solver_gamma": 0.1}
+                    model = dict(MODEL)
+                    if "lr" in change:
+                        tr["base_lr"] = change["lr"]
+                    if "iters" in change:
+                        tr["max_iter"] = tr["checkpoint_period"] = int(iters * change["iters"])
+                    if "freeze_at" in change:
+                        model["freeze_at"] = change["freeze_at"]
+                    train = {
+                        "experiment": {"name": name, "batch_name": f"kfold{fold}"},
+                        "paths": {"batch_root": str(DATA / f"fold{fold}"), "output_dir": str(RESULTS / name / "train"),
+                                  "pretrained_weights": str(weights) if weights else None},
+                        "datasets": {"train": subset, "val": None},
+                        "model": model, "training": tr,
+                        "system": {"device": "cuda:0", "seed": 42, "use_wandb": False},
+                    }
+                    yaml.safe_dump(train, open(CONFIGS / f"train_{name}.yaml", "w"), sort_keys=False)
+                    for split in TESTS:
+                        yaml.safe_dump(test_config(name, fold, RESULTS / name / "train/model_final.pth",
+                                                   RESULTS / name / f"test_{split}", split),
+                                       open(CONFIGS / f"test_{name}_{split}.yaml", "w"), sort_keys=False)
         # Joint training on synthetic + real at once (scripts/build_joint_splits.py),
         # from COCO weights with the synthetic arms' 8000-iteration recipe.
         for variant, subset in ((v, s) for v in ("joint", "jointbal") for s in JOINT_SUBSETS):

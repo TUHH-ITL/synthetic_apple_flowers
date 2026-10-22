@@ -16,6 +16,8 @@ session can be handed GPU0 between any two runs. Priorities, lowest first:
       (57 GB each, only with 80 GB free), train, score, fine-tune (--series tintart)
   90  filler, more seeds: seed 44 for coco/procedural/artist, seed 43 for the
       tint, tintart and scale starts (--series seeds)
+  93  fine-tuning recipe sweep: lr 1e-3 / 5e-3, 2x iterations, freeze_at 0 / 5,
+      COCO and procedural starts (--series sweep)
   95  last filler: seeds 45 and 46 for coco/procedural/artist (--series seeds2)
 
 Within a priority the job name orders the runs (zero-padded counter), so the
@@ -32,8 +34,10 @@ STAGE = Path("/home/workstation/gpuq/staging/synthetic_flowers")
 KF = "experiments/configs/real_kfold"
 SD = "experiments/configs/seeds"
 
+# Light jobs may run on GPU1 too, but only once diss_mk has released it
+# (hold/gpu1-released, see /home/workstation/gpuq/gpuq.py); renders stay on GPU0.
 HEADER = """#!/bin/bash
-# gpuq-gpu: 0
+# gpuq-gpu: {gpu}
 # gpuq-prio: {prio}
 # gpuq-owner: synthetic_flowers
 # gpuq-ram: {ram}
@@ -203,11 +207,18 @@ def seeds2_series():
             for k in range(3) for i in ("coco", "procedural", "artist")]
 
 
+def sweep_series():
+    return [(93, f"kf_{k}_{i}_{subset}_{v}", kfold_job(f"fold{k}_{i}_{subset}_{v}"), {})
+            for v in ("lr1e3", "lr5e3", "it2x", "frz0", "frz5")
+            for subset in ["train_1f_a", "train_1f_b", "train_3f", "train_3f_b", "train_6f", "train_all"]
+            for k in range(3) for i in ("coco", "procedural")]
+
+
 def full_names(fn):
     return {name: f"sf{prio:02d}_{n:03d}_{name}" for n, (prio, name, _, _) in enumerate(fn())}
 
 
-SERIES = {"training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
+SERIES = {"training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
 
 
 def main():
@@ -221,7 +232,8 @@ def main():
     for prio, name, body, opts in jobs:
         after = " ".join([full[a] for a in opts.get("after", "").split()] + opts.get("after_external", "").split())
         path = STAGE / f"{full[name]}.sh"
-        path.write_text(HEADER.format(prio=prio, root=ROOT, ram=opts.get("ram", 20), after=after,
+        ram = opts.get("ram", 20)
+        path.write_text(HEADER.format(prio=prio, root=ROOT, ram=ram, gpu="any" if ram <= 20 else 0, after=after,
                                       blockedby=opts.get("blockedby", "")) + body)
         name = full[name]
         if args.dry_run:
