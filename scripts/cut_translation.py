@@ -34,14 +34,20 @@ def link_all(names, src_dir, dst_dir):
 
 def prepare(k):
     root = WORK / f"data_fold{k}"
-    syn = [im["file_name"] for im in json.load(open(SYN / "annotations/synthetic_train.json"))["images"]]
+    images = json.load(open(SYN / "annotations/synthetic_train.json"))["images"]
+    syn = [im["file_name"] for im in images]
+    # Frame-edge tiles can be as narrow as 208 px; CUT trains on 256 px crops,
+    # so only tiles that hold one take part in training. All are translated.
+    syn_train = [im["file_name"] for im in images if min(im["width"], im["height"]) >= 256]
     real = [im["file_name"] for im in json.load(open(KFOLD / f"fold{k}/annotations/train_plain_interior.json"))["images"]]
-    link_all(syn, SYN / "synthetic_train", root / "trainA")
+    for d in ("trainA", "trainB", "testA", "testB"):
+        shutil.rmtree(root / d, ignore_errors=True)
+    link_all(syn_train, SYN / "synthetic_train", root / "trainA")
     link_all(real, KFOLD / "tiles", root / "trainB")
     # CUT's test phase reads testA (and wants a testB to exist).
     link_all(syn, SYN / "synthetic_train", root / "testA")
     link_all(real[:1], KFOLD / "tiles", root / "testB")
-    print(f"fold{k}: {len(syn)} synthetic, {len(real)} real tiles -> {root}")
+    print(f"fold{k}: {len(syn_train)}/{len(syn)} synthetic for training, {len(real)} real tiles -> {root}")
 
 
 def batch(k):
