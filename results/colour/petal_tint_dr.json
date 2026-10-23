@@ -1,0 +1,106 @@
+{
+ "space": "offsets in (log R/G, log B/G), added to the render's own chroma",
+ "real": "results/colour/real_basler.json",
+ "render": "results/colour/probe_untinted.json",
+ "render_open_mean": [
+  0.22365455436352943,
+  -0.1495862050189808
+ ],
+ "render_bud_mean": [
+  1.9372450273376305,
+  1.417146864765975
+ ],
+ "real_fringe_excluded": {
+  "weight": 0.23208843146359548,
+  "mean": [
+   0.9847863029956839,
+   0.016412518121307316
+  ],
+  "cov": [
+   [
+    0.17763886159446257,
+    0.09542575591277994
+   ],
+   [
+    0.09542575591277994,
+    0.34013365205797297
+   ]
+  ]
+ },
+ "open": {
+  "components": [
+   {
+    "weight": 0.8717319880979099,
+    "mean": [
+     0.2059111509214317,
+     -0.13979865512890932
+    ],
+    "cov": [
+     [
+      0.09,
+      0.0
+     ],
+     [
+      0.0,
+      0.09
+     ]
+    ],
+    "target_mean": [
+     0.3870484408174825,
+     -0.3459253164088633
+    ]
+   },
+   {
+    "weight": 0.1282680119020901,
+    "mean": [
+     0.5145949541479928,
+     0.021689993177250788
+    ],
+    "cov": [
+     [
+      0.09,
+      0.0
+     ],
+     [
+      0.0,
+      0.09
+     ]
+    ],
+    "target_mean": [
+     0.6957322440440437,
+     -0.1844366681027032
+    ]
+   }
+  ]
+ },
+ "bud": {
+  "components": [
+   {
+    "weight": 1.0,
+    "mean": [
+     -1.2941277474886212,
+     -2.7396788440597444
+    ],
+    "cov": [
+     [
+      0.16000000000000003,
+      0.0
+     ],
+     [
+      0.0,
+      0.16000000000000003
+     ]
+    ],
+    "target_mean": [
+     1.0556436714184987,
+     -0.31143428652279975
+    ]
+   }
+  ]
+ },
+ "refined_with": [
+  "results/colour/ds_procedural.json",
+  "results/colour/probe_round2_clean.json (bud only; open kept from the main-render refine, since the probe poses differ)"
+ ],
+ "note": "Domain randomisation tint: the means of petal_tint_basler.json, but every component's covariance replaced by a wide diagonal, so petals span white through deep pink and off-hue instead of following the measured real distribution."
+}

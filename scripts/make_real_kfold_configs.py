@@ -34,6 +34,10 @@ INITS = {
     # v3 procedural with 2x / 4x the camera poses (scripts/make_scale_configs.py).
     "scale2": ROOT / "results/scale/x2/train/model_final.pth",
     "scale4": ROOT / "results/scale/x4/train/model_final.pth",
+    # Domain-randomised v3 procedural (scripts/make_dr_configs.py).
+    "dr": ROOT / "results/dr/train/model_final.pth",
+    # v3 procedural with CUT-translated training tiles, per fold (scripts/cut_translation.py).
+    "cut": str(ROOT / "results/cut/fold{fold}/train/model_final.pth"),
 }
 SUBSETS = {"train_1f_a": (1500, 100), "train_1f_b": (1500, 100), "train_3f": (3000, 200), "train_3f_b": (3000, 200),
            "train_6f": (4500, 250), "train_all": (6000, 300)}

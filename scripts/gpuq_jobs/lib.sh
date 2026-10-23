@@ -71,3 +71,23 @@ m2f_test() {  # Mask2Former test configs
     $PY -m experiments.training.mask2former.test --config "$t" > "$out.log" 2>&1 || return 1
   done
 }
+
+cut_fold() {  # k [extra CUT train options]: train CUT for fold k, translate, build batch
+  local k=$1; shift
+  local W=results/cut name=cut_fold$k
+  local fake=$W/out/$name/test_latest/images/fake_B
+  if [ ! -f $W/ckpt/$name/TRAIN_DONE ]; then
+    echo "$(date +%T) cut train fold$k"
+    $PY external/CUT/train.py --dataroot $W/data_fold$k --name $name --CUT_mode CUT --display_id 0 \
+      --checkpoints_dir $W/ckpt --preprocess crop --crop_size 256 --n_epochs 20 --n_epochs_decay 20 \
+      --save_epoch_freq 10 "$@" > $W/$name.train.log 2>&1 || return 1
+    touch $W/ckpt/$name/TRAIN_DONE
+  fi
+  if [ "$(ls $fake 2>/dev/null | wc -l)" -lt 1830 ]; then
+    echo "$(date +%T) cut translate fold$k"
+    $PY external/CUT/test.py --dataroot $W/data_fold$k --name $name --CUT_mode CUT --phase test \
+      --checkpoints_dir $W/ckpt --results_dir $W/out --preprocess none --num_test 100000 \
+      > $W/$name.test.log 2>&1 || return 1
+  fi
+  $PY scripts/cut_translation.py batch $k
+}

@@ -1,0 +1,16 @@
+experiment:
+  name: fold0_r101_coco_train_1f_b_real_test
+  batch_name: kfold0
+paths:
+  batch_root: /home/workstation/oskar/synthetic_apple_flowers/data/processed/basler_kfold/fold0
+  model_weights: /home/workstation/oskar/synthetic_apple_flowers/results/archres/fold0_r101_coco_train_1f_b/train/model_final.pth
+  output_dir: /home/workstation/oskar/synthetic_apple_flowers/results/archres/fold0_r101_coco_train_1f_b/test_real_test
+datasets:
+  test: real_test
+model:
+  config_file: COCO-InstanceSegmentation/mask_rcnn_R_101_FPN_3x.yaml
+  num_classes: 1
+  roi_batch_size_per_image: 512
+input: {}
+system:
+  device: cuda:0

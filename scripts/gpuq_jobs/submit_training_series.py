@@ -11,6 +11,12 @@ session can be handed GPU0 between any two runs. Priorities, lowest first:
   60  synthetic volume x2 / x4: render in 70-pose slices, train, score,
       fine-tune (--series scale)
   70  joint synthetic + real training, plain and real-balanced (--series joint)
+  75  input resolution 1024/1280 and R101/X101 backbones, COCO vs synthetic
+      start each (--series archres)
+  76  domain randomisation: render with --material-dr and wide tint, train,
+      score, fine-tune (--series dr)
+  77  CUT synthetic-to-real translation per fold: train CUT, translate, train,
+      score, fine-tune (--series cut)
   80  Mask2Former: synthetic pretrain, then the k-fold fine-tunes (--series m2f)
   85  per-fold refitted tint for the artist arm (v4 B): 10-pose render slices
       (57 GB each, only with 80 GB free), train, score, fine-tune (--series tintart)
@@ -214,11 +220,57 @@ def sweep_series():
             for k in range(3) for i in ("coco", "procedural")]
 
 
+def archres_series():
+    C = "experiments/configs/archres"
+    jobs = []
+    for v in ("r50_1024", "r101", "r50_1280", "x101"):
+        pre = f"{v}_syn_pretrain"
+        tests = " ".join(f"{C}/test_{pre}_fold{k}_{s}.yaml" for k in range(3) for s in ("real_test_interior", "real_test"))
+        jobs.append((75, f"archres_{pre}", f"train_and_test {C}/train_{pre}.yaml {tests}\n", {}))
+        for subset in ["train_1f_a", "train_1f_b", "train_3f", "train_all"]:
+            for k in range(3):
+                for init in ("coco", "syn"):
+                    name = f"fold{k}_{v}_{init}_{subset}"
+                    tests = " ".join(f"{C}/test_{name}_{s}.yaml" for s in ("real_test_interior", "real_test"))
+                    jobs.append((75, f"archres_{name}", f"train_and_test {C}/train_{name}.yaml {tests}\n",
+                                 {"after": f"archres_{pre}"} if init == "syn" else {}))
+    return jobs
+
+
+def dr_series():
+    out = "results/dr/ds"
+    render = f"""render_dataset {out} --orchard results/fair_v3/orchard_procedural.blend --num-images 70 --seed 42 \\
+    --scenario basler --full-resolution 5328 4608 --petal-tint results/colour/petal_tint_dr.json --material-dr \\
+    --hdri-pool basler_polyhaven --exposure-range 0.7 2.2
+build_batch {out} data/processed/dr_procedural 1830
+"""
+    tests = " ".join(f"experiments/configs/dr/test_fold{k}_{s}.yaml" for k in range(3)
+                     for s in ("real_test_interior", "real_test"))
+    jobs = [(76, "dr_render", render, {"ram": 50, "blockedby": "bigram", "after_external": "sf03_smoke_dr"}),
+            (76, "dr_train", f"train_and_test experiments/configs/dr/train.yaml {tests}\n", {"after": "dr_render"})]
+    for subset in ["train_1f_a", "train_1f_b", "train_3f", "train_3f_b", "train_6f", "train_all"]:
+        for k in range(3):
+            jobs.append((76, f"kf_{k}_dr_{subset}", kfold_job(f"fold{k}_dr_{subset}"), {"after": "dr_train"}))
+    return jobs
+
+
+def cut_series():
+    jobs = []
+    for k in range(3):
+        tests = " ".join(f"experiments/configs/cut/test_fold{k}_{s}.yaml" for s in ("real_test_interior", "real_test"))
+        jobs.append((77, f"cut_translate_fold{k}", f"cut_fold {k}\n", {"after_external": "sf04_smoke_cut"}))
+        jobs.append((77, f"cut_train_fold{k}", f"train_and_test experiments/configs/cut/train_fold{k}.yaml {tests}\n",
+                     {"after": f"cut_translate_fold{k}"}))
+        for subset in ["train_1f_a", "train_1f_b", "train_3f", "train_3f_b", "train_6f", "train_all"]:
+            jobs.append((77, f"kf_{k}_cut_{subset}", kfold_job(f"fold{k}_cut_{subset}"), {"after": f"cut_train_fold{k}"}))
+    return jobs
+
+
 def full_names(fn):
     return {name: f"sf{prio:02d}_{n:03d}_{name}" for n, (prio, name, _, _) in enumerate(fn())}
 
 
-SERIES = {"training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
+SERIES = {"training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "archres": archres_series, "dr": dr_series, "cut": cut_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
 
 
 def main():

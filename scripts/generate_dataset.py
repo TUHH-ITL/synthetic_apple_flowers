@@ -445,6 +445,13 @@ def _parse_args():
              "changes.",
     )
     parser.add_argument(
+        "--material-dr", action="store_true", default=False,
+        help="Domain randomisation of the petal material: every flower draws "
+             "its own roughness, subsurface, transmission, specular and sheen "
+             "from wide ranges (MATERIAL_DR), instead of the one fixed petal "
+             "shader. Tests whether variation can stand in for realism.",
+    )
+    parser.add_argument(
         "--hdri", default=None,
         help="Fixed HDRI filename to use for all poses (default: random from pool).",
     )
@@ -492,6 +499,7 @@ def _parse_args():
     if args.full_resolution is not None:
         CONFIG["full_resolution"] = tuple(args.full_resolution)
     CONFIG["petal_tint"] = args.petal_tint
+    CONFIG["material_dr"] = args.material_dr
     CONFIG["sepal_label"] = args.sepal_label
     CONFIG["receptacle_label"] = args.receptacle_label
     if args.receptacle_label == "occluding" and args.sepal_label != "occluding":
@@ -1049,6 +1057,55 @@ def apply_petal_tints(flower_map, path, seed):
                   f"sd {d[:, 0].std():.3f}, dv {d[:, 1].mean():+.3f} sd {d[:, 1].std():.3f}")
 
 
+# Ranges each flower's petal shader draws from under --material-dr, uniform.
+# The fixed petal shader sits at roughness from its texture, specular 0.5 and
+# no subsurface, transmission or sheen; these span well past it both ways.
+MATERIAL_DR = {
+    "Roughness": (0.25, 1.0),
+    "Subsurface Weight": (0.0, 0.6),
+    "Transmission Weight": (0.0, 0.5),
+    "Specular IOR Level": (0.05, 0.7),
+    "Sheen Weight": (0.0, 0.6),
+}
+
+
+def randomize_petal_materials(flower_map, seed):
+    """Drive the petal BSDF inputs in MATERIAL_DR from per-flower properties.
+
+    The orchard .blend carries the petal materials already built, so each one
+    is rewired here: every input listed gets an OBJECT attribute node reading
+    `dr_<input>` off the joined flower object, which replaces whatever drove it.
+    Each flower then gets its own draw. The materials are shared, so the
+    rewiring happens once and the variation comes from the objects.
+    """
+    import bpy
+
+    def prop(name):
+        return "dr_" + name.lower().replace(" ", "_")
+
+    for mat in bpy.data.materials:
+        if not (mat.use_nodes and mat.name.startswith("FlowerPetal")):
+            continue
+        nodes, links = mat.node_tree.nodes, mat.node_tree.links
+        for bsdf in [n for n in nodes if n.type == "BSDF_PRINCIPLED"]:
+            for i, name in enumerate(MATERIAL_DR):
+                socket = bsdf.inputs.get(name)
+                if socket is None:
+                    continue
+                for link in list(socket.links):
+                    links.remove(link)
+                attribute = nodes.new("ShaderNodeAttribute")
+                attribute.attribute_type = "OBJECT"
+                attribute.attribute_name = prop(name)
+                attribute.location = (bsdf.location[0] - 400, bsdf.location[1] - 120 * i)
+                links.new(attribute.outputs["Fac"], socket)
+    rng = np.random.default_rng(None if seed is None else seed + 104729)
+    for flower in flower_map.values():
+        for name, (lo, hi) in MATERIAL_DR.items():
+            flower.blender_obj[prop(name)] = float(rng.uniform(lo, hi))
+    print(f"  ✓ Petal material DR: {len(flower_map)} flowers, {', '.join(MATERIAL_DR)}")
+
+
 # Joined sepal objects, one per flower, when sepals are labelled only where
 # they occlude their own petals. They are background in every segmap and are
 # hidden for the second segmentation pass that finds what lies behind them.
@@ -1546,6 +1603,8 @@ def generate_dataset():
     flower_map = join_all_flower_petals()
     if CONFIG.get("petal_tint"):
         apply_petal_tints(flower_map, CONFIG["petal_tint"], CONFIG.get("seed"))
+    if CONFIG.get("material_dr"):
+        randomize_petal_materials(flower_map, CONFIG.get("seed"))
 
     # Pick the sky pool that matches the domain being rendered for. The old
     # flat "hdri_files" list is kept as the fallback so an older config still

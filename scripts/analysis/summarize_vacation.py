@@ -71,6 +71,8 @@ def main():
         "tint": lambda i: [R / f"tintfold/fold{k}/test_real_test_interior/test_metrics.json" for k in range(3)],
         "scale2": lambda i: [R / f"scale/x2/test_fold{k}_real_test_interior/test_metrics.json" for k in range(3)],
         "scale4": lambda i: [R / f"scale/x4/test_fold{k}_real_test_interior/test_metrics.json" for k in range(3)],
+        "dr": lambda i: [R / f"dr/test_fold{k}_real_test_interior/test_metrics.json" for k in range(3)],
+        "cut": lambda i: [R / f"cut/fold{k}/test_real_test_interior/test_metrics.json" for k in range(3)],
         "joint": lambda i: [], "jointbal": lambda i: [],
     }
     out = [f"# Vacation queue results", "",
@@ -83,6 +85,22 @@ def main():
     out += ["", "Joint rows train on synthetic and real at once (no fine-tuning step); 'jointbal' repeats the real "
             "tiles to match the synthetic count.", "", "### Per fold, single frame (1f_a)", ""]
     out += per_fold(kf, list(zs), "train_1f_a")
+    ar = R / "archres"
+    out += ["", "## Resolution and backbone (Mask R-CNN), COCO vs synthetic start", "",
+            "Segm AP as above; last column is inference speed on the fold test tiles (tiles/s, single 4090).", ""]
+    for v in ("r50_1024", "r50_1280", "r101", "x101"):
+        out += [f"### {v}", ""]
+        out += kfold_table(ar, [f"{v}_coco", f"{v}_syn"],
+                           lambda i: [] if i.endswith("coco") else
+                           [ar / f"{v}_syn_pretrain/test_fold{k}_real_test_interior/test_metrics.json"
+                            for k in range(3)], seeds=("",))
+        fps = []
+        for p in ar.glob(f"fold*_{v}_*/test_real_test_interior/test_metrics.json"):
+            try:
+                fps.append(json.load(open(p))["system_metrics"]["fps"])
+            except (OSError, KeyError, ValueError):
+                pass
+        out += ["", f"speed: {fmt(fps)} tiles/s", ""]
     m2 = R / "m2f_kfold"
     out += ["", "## Mask2Former (Swin-B): same question", ""]
     out += kfold_table(m2, ["coco", "procedural", "artist"],
