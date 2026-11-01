@@ -18,7 +18,15 @@ train_cfg() {  # Mask R-CNN train config -> <output_dir>/model_final.pth
   [ -f "$out/model_final.pth" ] && { echo "skip train $1"; return 0; }
   mkdir -p "$out"
   echo "$(date +%T) train $1"
-  $PY -m experiments.training.maskrcnn.train --config "$1" > "$out.train.log" 2>&1
+  $PY -m experiments.training.maskrcnn.train --config "$1" > "$out.train.log" 2>&1 || return 1
+  drop_final_copy "$out"
+}
+
+drop_final_copy() {  # Detectron2 also saves the last iteration as model_<iter>.pth, identical to model_final
+  local last; last=$(ls "$1"/model_0*.pth 2>/dev/null | sort | tail -1)
+  [ -n "$last" ] && [ -f "$1/model_final.pth" ] && [ "$(stat -c %s "$last")" -eq "$(stat -c %s "$1/model_final.pth")" ] \
+    && rm -f "$last"
+  return 0
 }
 
 test_cfg() {  # Mask R-CNN test config -> <output_dir>/test_metrics.json
