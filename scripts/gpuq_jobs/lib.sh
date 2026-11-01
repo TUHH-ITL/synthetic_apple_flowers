@@ -7,6 +7,11 @@ set -o pipefail
 cd /home/workstation/oskar/synthetic_apple_flowers
 PY=.venv/bin/python
 
+# The disk is shared; with less than 50 GB free a job waits instead of failing half-written.
+while [ "$(df --output=avail -B1G / | tail -1)" -lt 50 ]; do
+  echo "$(date +%T) under 50 GB free on /, waiting"; sleep 1800
+done
+
 cfg_get() {  # yaml key path, e.g. cfg_get file.yaml paths.output_dir
   $PY -c "import yaml,sys; c=yaml.safe_load(open(sys.argv[1]))
 for k in sys.argv[2].split('.'): c=c[k]
@@ -22,11 +27,10 @@ train_cfg() {  # Mask R-CNN train config -> <output_dir>/model_final.pth
   drop_final_copy "$out"
 }
 
-drop_final_copy() {  # Detectron2 also saves the last iteration as model_<iter>.pth, identical to model_final
-  local last; last=$(ls "$1"/model_0*.pth 2>/dev/null | sort | tail -1)
-  [ -n "$last" ] && [ -f "$1/model_final.pth" ] && [ "$(stat -c %s "$last")" -eq "$(stat -c %s "$1/model_final.pth")" ] \
-    && rm -f "$last"
-  return 0
+drop_final_copy() {  # keep only model_final.pth, weights only: later steps never resume a finished run
+  [ -f "$1/model_final.pth" ] || return 0
+  rm -f "$1"/model_0*.pth
+  $PY scripts/strip_checkpoint.py "$1/model_final.pth" || true
 }
 
 test_cfg() {  # Mask R-CNN test config -> <output_dir>/test_metrics.json
@@ -66,6 +70,7 @@ m2f_train_and_test() {  # Mask2Former train config, then test configs
   if [ ! -f "$out/model_final.pth" ]; then
     mkdir -p "$out"; echo "$(date +%T) m2f train $train"
     $PY -m experiments.training.mask2former.train --config "$train" > "$out.train.log" 2>&1 || return 1
+    drop_final_copy "$out"
   fi
   m2f_test "$@"
 }
