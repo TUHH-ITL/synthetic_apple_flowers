@@ -38,6 +38,11 @@ INITS = {
     "dr": ROOT / "results/dr/train/model_final.pth",
     # v3 procedural with CUT-translated training tiles, per fold (scripts/cut_translation.py).
     "cut": str(ROOT / "results/cut/fold{fold}/train/model_final.pth"),
+    # v3 procedural with petals textured from each fold's real training frames
+    # (scripts/make_realtex_configs.py), and procedural + artist pretraining
+    # (scripts/make_mix_configs.py).
+    "realtex": str(ROOT / "results/realtex/fold{fold}/train/model_final.pth"),
+    "mix": ROOT / "results/mix/train/model_final.pth",
 }
 SUBSETS = {"train_1f_a": (1500, 100), "train_1f_b": (1500, 100), "train_3f": (3000, 200), "train_3f_b": (3000, 200),
            "train_6f": (4500, 250), "train_all": (6000, 300)}

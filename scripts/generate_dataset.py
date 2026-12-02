@@ -377,6 +377,13 @@ def _parse_args():
              "everywhere, like the pedicel.",
     )
     parser.add_argument(
+        "--petal-texture-atlas", default=None,
+        help="PNG atlas of real petal patches (scripts/build_petal_atlas.py), "
+             "a square grid described by the JSON next to it. Each flower's "
+             "petals take one random patch as their base colour, replacing "
+             "the petal texture and every tint.",
+    )
+    parser.add_argument(
         "--petal-tint", default=None,
         help="JSON of per-stage petal chroma mixtures (scripts/analysis/"
              "fit_petal_tint.py). Each flower draws its own tint from its "
@@ -499,6 +506,7 @@ def _parse_args():
     if args.full_resolution is not None:
         CONFIG["full_resolution"] = tuple(args.full_resolution)
     CONFIG["petal_tint"] = args.petal_tint
+    CONFIG["petal_texture_atlas"] = args.petal_texture_atlas
     CONFIG["material_dr"] = args.material_dr
     CONFIG["sepal_label"] = args.sepal_label
     CONFIG["receptacle_label"] = args.receptacle_label
@@ -1057,6 +1065,58 @@ def apply_petal_tints(flower_map, path, seed):
                   f"sd {d[:, 0].std():.3f}, dv {d[:, 1].mean():+.3f} sd {d[:, 1].std():.3f}")
 
 
+def apply_real_petal_textures(flower_map, atlas_path, seed):
+    """Give every flower's petals a patch of real petal as base colour.
+
+    The atlas holds a grid of patches cut from real training frames. Each
+    petal material's base colour is rewired to a UV lookup into that atlas,
+    shifted to the cell named by the flower object's `realtex_cell`, so all
+    petals of one flower share a patch and flowers differ. Lighting and the
+    rest of the shader stay as they are; the tints are bypassed because the
+    patches carry real colour already.
+    """
+    import json
+
+    import bpy
+
+    grid = json.load(open(str(atlas_path).rsplit(".", 1)[0] + ".json"))["grid"]
+    image = bpy.data.images.load(str(atlas_path))
+    for mat in bpy.data.materials:
+        if not (mat.use_nodes and mat.name.startswith("FlowerPetal")):
+            continue
+        nodes, links = mat.node_tree.nodes, mat.node_tree.links
+        for bsdf in [n for n in nodes if n.type == "BSDF_PRINCIPLED"]:
+            x, y = bsdf.location
+            uv = nodes.new("ShaderNodeTexCoord")
+            uv.location = (x - 1000, y + 400)
+            cell = nodes.new("ShaderNodeAttribute")
+            cell.attribute_type = "OBJECT"
+            cell.attribute_name = "realtex_cell"
+            cell.location = (x - 1000, y + 200)
+            mapping = nodes.new("ShaderNodeMapping")
+            mapping.vector_type = "POINT"
+            mapping.inputs["Scale"].default_value = (0.94 / grid, 0.94 / grid, 1.0)
+            mapping.location = (x - 800, y + 400)
+            links.new(uv.outputs["UV"], mapping.inputs["Vector"])
+            links.new(cell.outputs["Vector"], mapping.inputs["Location"])
+            tex = nodes.new("ShaderNodeTexImage")
+            tex.image = image
+            tex.extension = "EXTEND"
+            tex.location = (x - 600, y + 400)
+            links.new(mapping.outputs["Vector"], tex.inputs["Vector"])
+            for link in list(bsdf.inputs["Base Color"].links):
+                links.remove(link)
+            links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    rng = np.random.default_rng(None if seed is None else seed + 15485863)
+    # Each lookup spans 94% of a cell, inset 3% per side, so bilinear
+    # filtering never reaches the neighbouring patch.
+    inset = 0.03 / grid
+    for flower in flower_map.values():
+        i, j = rng.integers(grid, size=2)
+        flower.blender_obj["realtex_cell"] = [i / grid + inset, j / grid + inset, 0.0]
+    print(f"  ✓ Real petal textures: {len(flower_map)} flowers from a {grid}x{grid} atlas")
+
+
 # Ranges each flower's petal shader draws from under --material-dr, uniform.
 # The fixed petal shader sits at roughness from its texture, specular 0.5 and
 # no subsurface, transmission or sheen; these span well past it both ways.
@@ -1605,6 +1665,8 @@ def generate_dataset():
         apply_petal_tints(flower_map, CONFIG["petal_tint"], CONFIG.get("seed"))
     if CONFIG.get("material_dr"):
         randomize_petal_materials(flower_map, CONFIG.get("seed"))
+    if CONFIG.get("petal_texture_atlas"):
+        apply_real_petal_textures(flower_map, CONFIG["petal_texture_atlas"], CONFIG.get("seed"))
 
     # Pick the sky pool that matches the domain being rendered for. The old
     # flat "hdri_files" list is kept as the fallback so an older config still

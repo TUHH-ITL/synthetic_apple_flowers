@@ -266,11 +266,63 @@ def cut_series():
     return jobs
 
 
+def realtex_series():
+    jobs = []
+    for k in range(3):
+        render = f"realtex_render_fold{k}"
+        jobs.append((5, render, f"""render_dataset results/realtex/ds_fold{k} --orchard results/fair_v3/orchard_procedural.blend \\
+    --num-images 70 --seed 42 --scenario basler --full-resolution 5328 4608 \\
+    --petal-texture-atlas results/realtex/atlas_fold{k}.png
+build_batch results/realtex/ds_fold{k} data/processed/realtex{k}_procedural 1830
+""", {"ram": 50, "blockedby": "bigram", "after_external": "sf01_smoke_realtex"}))
+        train = f"realtex_train_fold{k}"
+        tests = " ".join(f"experiments/configs/realtex/test_fold{k}_{s}.yaml" for s in ("real_test_interior", "real_test"))
+        jobs.append((5, train, f"train_and_test experiments/configs/realtex/train_fold{k}.yaml {tests}\n",
+                     {"after": render}))
+        for seed in ("", "_s43"):
+            for subset in ["train_1f_a", "train_1f_b", "train_3f", "train_3f_b", "train_6f", "train_all"]:
+                jobs.append((5, f"kf_{k}_realtex_{subset}{seed}", kfold_job(f"fold{k}_realtex_{subset}{seed}"),
+                             {"after": train}))
+    return jobs
+
+
+def mix_series():
+    tests = " ".join(f"experiments/configs/mix/test_fold{k}_{s}.yaml" for k in range(3)
+                     for s in ("real_test_interior", "real_test"))
+    jobs = [(6, "mix_train", f"train_and_test experiments/configs/mix/train.yaml {tests}\n", {})]
+    for seed in ("", "_s43"):
+        for subset in ["train_1f_a", "train_1f_b", "train_3f", "train_3f_b", "train_6f", "train_all"]:
+            for k in range(3):
+                jobs.append((6, f"kf_{k}_mix_{subset}{seed}", kfold_job(f"fold{k}_mix_{subset}{seed}"),
+                             {"after": "mix_train"}))
+    return jobs
+
+
+def orin_series():
+    """R50 at 1024 px from the 4x synthetic start, plain and PointRend mask head."""
+    C = "experiments/configs/archres"
+    jobs = []
+    for v, inits in (("r50_1024_s4", ("syn",)), ("pr_1024_s4", ("coco", "syn"))):
+        pre = f"{v}_syn_pretrain"
+        tests = " ".join(f"{C}/test_{pre}_fold{k}_{s}.yaml" for k in range(3) for s in ("real_test_interior", "real_test"))
+        jobs.append((7, f"archres_{pre}", f"train_and_test {C}/train_{pre}.yaml {tests}\n",
+                     {"after_external": "sf01_smoke_pointrend"}))
+        for subset in ["train_1f_a", "train_1f_b", "train_3f", "train_all"]:
+            for k in range(3):
+                for init in inits:
+                    name = f"fold{k}_{v}_{init}_{subset}"
+                    tests = " ".join(f"{C}/test_{name}_{s}.yaml" for s in ("real_test_interior", "real_test"))
+                    jobs.append((7, f"archres_{name}", f"train_and_test {C}/train_{name}.yaml {tests}\n",
+                                 {"after": f"archres_{pre}"} if init == "syn" else
+                                 {"after_external": "sf01_smoke_pointrend"}))
+    return jobs
+
+
 def full_names(fn):
     return {name: f"sf{prio:02d}_{n:03d}_{name}" for n, (prio, name, _, _) in enumerate(fn())}
 
 
-SERIES = {"training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "archres": archres_series, "dr": dr_series, "cut": cut_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
+SERIES = {"realtex": realtex_series, "mix": mix_series, "orin": orin_series, "training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "archres": archres_series, "dr": dr_series, "cut": cut_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
 
 
 def main():
