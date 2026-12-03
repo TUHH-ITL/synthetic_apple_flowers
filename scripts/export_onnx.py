@@ -74,6 +74,18 @@ def main():
         inst = model.inference(inputs, do_postprocess=False)[0]
         return inst.pred_boxes.tensor, inst.scores, inst.pred_classes, inst.pred_masks
 
+    # The ROI poolers prefix each box with its image's batch index via
+    # repeat_interleave, which exports as OneHot + Tile feeding a shape tensor;
+    # TensorRT 10.x (JetPack 6) rejects that. The export is single-image, so
+    # the index is always 0.
+    import detectron2.modeling.poolers as poolers
+
+    def single_image_pooler_format(box_lists):
+        boxes = torch.cat([b.tensor for b in box_lists], dim=0)
+        return torch.cat([torch.zeros_like(boxes[:, :1]), boxes], dim=1)
+
+    poolers.convert_boxes_to_pooler_format = single_image_pooler_format
+
     adapter = TracingAdapter(model, inputs, inference)
     with torch.no_grad():
         reference = [t.numpy() for t in adapter(*adapter.flattened_inputs)]
