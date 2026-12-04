@@ -286,16 +286,21 @@ build_batch results/realtex/ds_fold{k} data/processed/realtex{k}_procedural 1830
     return jobs
 
 
-def mix_series():
-    tests = " ".join(f"experiments/configs/mix/test_fold{k}_{s}.yaml" for k in range(3)
+def mix_series(arm="mix", prio=6):
+    tests = " ".join(f"experiments/configs/{arm}/test_fold{k}_{s}.yaml" for k in range(3)
                      for s in ("real_test_interior", "real_test"))
-    jobs = [(6, "mix_train", f"train_and_test experiments/configs/mix/train.yaml {tests}\n", {})]
+    jobs = [(prio, f"{arm}_train", f"train_and_test experiments/configs/{arm}/train.yaml {tests}\n", {})]
     for seed in ("", "_s43"):
         for subset in ["train_1f_a", "train_1f_b", "train_3f", "train_3f_b", "train_6f", "train_all"]:
             for k in range(3):
-                jobs.append((6, f"kf_{k}_mix_{subset}{seed}", kfold_job(f"fold{k}_mix_{subset}{seed}"),
-                             {"after": "mix_train"}))
+                jobs.append((prio, f"kf_{k}_{arm}_{subset}{seed}", kfold_job(f"fold{k}_{arm}_{subset}{seed}"),
+                             {"after": f"{arm}_train"}))
     return jobs
+
+
+def mix4_series():
+    """4x procedural + both artist batches, against the 4x procedural scale arm."""
+    return mix_series("mix4", prio=4)
 
 
 def orin_series():
@@ -322,7 +327,7 @@ def full_names(fn):
     return {name: f"sf{prio:02d}_{n:03d}_{name}" for n, (prio, name, _, _) in enumerate(fn())}
 
 
-SERIES = {"realtex": realtex_series, "mix": mix_series, "orin": orin_series, "training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "archres": archres_series, "dr": dr_series, "cut": cut_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
+SERIES = {"realtex": realtex_series, "mix": mix_series, "mix4": mix4_series, "orin": orin_series, "training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "archres": archres_series, "dr": dr_series, "cut": cut_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
 
 
 def main():
