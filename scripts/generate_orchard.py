@@ -244,6 +244,10 @@ def _parse_args() -> argparse.Namespace:
              "instances from about 38 %% buds to about 20 %%.",
     )
     parser.add_argument(
+        "--tree-shape-offset", type=int, default=0,
+        help="Add this to every tree's index when seeding its shape (chunked orchards).",
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         default=False,
@@ -252,6 +256,11 @@ def _parse_args() -> argparse.Namespace:
     args, _ = parser.parse_known_args(script_args)
     return args
 
+
+# A tree's shape is seeded by its index alone. An orchard generated in chunks
+# (scripts/export_isaac_orchard.py) offsets the index per chunk, so chunk k
+# grows the trees a whole orchard would have at those positions.
+TREE_SHAPE_OFFSET = 0
 
 ORCHARD_LAYOUT = {
     "rows": 2,
@@ -447,7 +456,7 @@ def generate_single_tree(
         print(f"GENERATING TREE {tree_id + 1}/{n_trees}")
         print(f"{'=' * 70}")
 
-    tree_params = random_tree_params(seed_base=1000 + tree_id * 100)
+    tree_params = random_tree_params(seed_base=1000 + (TREE_SHAPE_OFFSET + tree_id) * 100)
 
     if verbose:
         px, py, pz = position.x, position.y, position.z
@@ -647,6 +656,7 @@ if __name__ == "__main__":
     _args = _parse_args()
     random.seed(_args.seed)
 
+    TREE_SHAPE_OFFSET = _args.tree_shape_offset
     if _args.rows is not None:
         ORCHARD_LAYOUT["rows"] = _args.rows
     if _args.cols is not None:

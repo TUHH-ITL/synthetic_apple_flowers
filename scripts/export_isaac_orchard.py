@@ -18,14 +18,24 @@ real-time, ZED X on a UR20 wrist):
 - UsdPreviewSurface materials with the textures copied to textures/ and all
   asset paths relative; UsdSemantics class labels (trunk, branch, leaf,
   flower, ground).
-- Twigs, petals and stamens are decimated to keep a tree near 300k triangles.
+- Twigs are decimated by a ratio and every flower part to a triangle target
+  per object, so procedural (~2.8k triangles per flower) and artist flowers
+  (~70k) both end up near 300k triangles per tree.
+
+Large orchards (artist flowers: ~2.3 GB of .blend per tree) are generated
+in chunks and exported into one directory: each chunk run names its trees
+from --tree-start on, places them at --row / --col-start, records them in
+placements.json and rewrites orchard.usda with every tree recorded so far.
 
 The .blend is in millimetres (generate_orchard.py); everything is written in
 metres.
 
     blender -b ORCHARD.blend --python scripts/export_isaac_orchard.py -- --out DIR
+    blender -b CHUNK_k.blend --python scripts/export_isaac_orchard.py -- --out DIR \
+        --tree-start 2k --row r --col-start c
 """
 import argparse
+import json
 import math
 import shutil
 import sys
@@ -60,9 +70,14 @@ def parse_args():
                     help="ground extends this far (m) past both row ends")
     ap.add_argument("--twig-ratio", type=float, default=0.2)
     ap.add_argument("--branch-ratio", type=float, default=0.6)
-    ap.add_argument("--petal-ratio", type=float, default=0.25)
-    ap.add_argument("--stamen-ratio", type=float, default=0.1)
-    ap.add_argument("--green-ratio", type=float, default=0.4)
+    ap.add_argument("--petal-tris", type=int, default=70, help="triangle target per petal")
+    ap.add_argument("--stamen-tris", type=int, default=6, help="triangle target per stamen or pistil")
+    ap.add_argument("--green-tris", type=int, default=40, help="per sepal, receptacle or pedicel")
+    ap.add_argument("--tree-start", type=int, default=None,
+                    help="chunk export: name this .blend's trees AppleTree_<start>, <start+1>, ...")
+    ap.add_argument("--row", type=int, default=0, help="chunk export: orchard row of this .blend's trees")
+    ap.add_argument("--col-start", type=int, default=0, help="chunk export: column of its first tree")
+    ap.add_argument("--tree-spacing-mm", type=float, default=1000.0)
     return ap.parse_args(argv)
 
 
@@ -81,9 +96,13 @@ def gf(m):
     return Gf.Matrix4d(*[m[j][i] for i in range(4) for j in range(4)])
 
 
-def decimate(obj, ratio):
-    """Add a Decimate modifier. All are added before the first evaluation:
-    every new modifier makes the next depsgraph evaluation redo the whole scene."""
+def decimate(obj, ratio=None, target=None):
+    """Add a Decimate modifier, by ratio or to a triangle target. All are added
+    before the first evaluation: every new modifier makes the next depsgraph
+    evaluation redo the whole scene."""
+    if target is not None:
+        n = sum(len(p.vertices) - 2 for p in obj.data.polygons)
+        ratio = target / n if n else None
     if ratio is not None and ratio < 1.0:
         obj.modifiers.new("export_decimate", "DECIMATE").ratio = ratio
 
@@ -353,13 +372,15 @@ def flower_prim_names(flowers):
 
 
 def flower_kind(g, args):
-    """(group, decimate ratio) of one flower part mesh, from its material."""
+    """(group, triangle target) of one flower part mesh, from its material."""
     mname = g.active_material.name.split(".")[0] if g.active_material else ""
     if mname.startswith("FlowerPetal"):
-        return "petals", args.petal_ratio
+        return "petals", args.petal_tris
     if mname.startswith("Stamen"):
-        return "stamens", args.stamen_ratio
-    return "green", args.green_ratio
+        return "stamens", args.stamen_tris
+    if mname.startswith("FlowerPistil"):
+        return "pistil", args.stamen_tris
+    return "green", args.green_tris
 
 
 RATIOS = lambda args: {"tree_trunk": None, "tree_branches_thick": args.branch_ratio,  # noqa: E731
@@ -377,7 +398,7 @@ def prepare(trees, args):
             if f.name.startswith("Flower_C"):
                 for g in f.children_recursive:
                     if g.type == "MESH":
-                        decimate(g, flower_kind(g, args)[1])
+                        decimate(g, target=flower_kind(g, args)[1])
     return bark
 
 
@@ -415,7 +436,7 @@ def export_tree(tree, bark_parts, out, args):
         write_mesh(stage, f"/{name}/leaves", arr, leaf_mat, "leaf")
         count["leaves"] = tris(arr)
 
-    green_mat = stamen_mat = None
+    part_mats = {}
     flowers = [c for c in tree.children if c.name.startswith("Flower_C")]
     names = flower_prim_names(flowers)
     fl_tris = 0
@@ -430,10 +451,9 @@ def export_tree(tree, bark_parts, out, args):
             kind, _ = flower_kind(g, args)
             if kind == "petals":
                 petal_mat = petal_mat or petal_material(mats, g.active_material.name.split(".")[0])
-            elif kind == "stamens":
-                stamen_mat = stamen_mat or mats.make("Stamen", color=principled_color(g.active_material), rough_value=0.7)
-            else:
-                green_mat = green_mat or mats.make("FlowerGreen", color=principled_color(g.active_material), rough_value=0.7)
+            elif kind not in part_mats:
+                part_mats[kind] = mats.make({"stamens": "Stamen", "pistil": "Pistil", "green": "FlowerGreen"}[kind],
+                                            color=principled_color(g.active_material), rough_value=0.7)
             arr = transform(mesh_arrays(g), local(g) @ Matrix.Scale(MM, 4))  # tree-local metres
             if kind == "petals" and arr["uv"] is not None:
                 arr["uv"] = petal_uv(arr["uv"], g.name)
@@ -452,7 +472,7 @@ def export_tree(tree, bark_parts, out, args):
         fx = UsdGeom.Xform.Define(stage, fpath)
         fx.AddTransformOp().Set(gf(xf))
         semantic(fx.GetPrim(), "flower")
-        for kind, mat in (("petals", petal_mat), ("green", green_mat), ("stamens", stamen_mat)):
+        for kind, mat in (("petals", petal_mat), *((k, part_mats.get(k)) for k in ("green", "stamens", "pistil"))):
             arr = merge(groups.get(kind, []))
             if arr is None:
                 continue
@@ -499,36 +519,55 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     trees = sorted((o for o in bpy.data.objects if o.name.startswith("AppleTree_") and o.parent is None),
                    key=lambda o: o.name)
+    if args.tree_start is not None:
+        for i, t in enumerate(trees):
+            t.name = f"_chunk_{i}"
+        for i, t in enumerate(trees):
+            t.name = f"AppleTree_{args.tree_start + i:02d}"
 
     # Orchard frame: the generator lays rows along +X at y = row * spacing.
     # Rotate +90 deg about Z so rows run along +Y and row r lies at x = -r * spacing,
-    # then shift so the first tree's trunk is at y = 0.
-    # Row 0's nominal centreline is the generator's y = 0, which maps to x = 0.
+    # then shift so the first tree's trunk is at y = 0. Row 0's nominal
+    # centreline is the generator's y = 0, which maps to x = 0. A chunk is
+    # then moved to its row and column.
     rot = Matrix.Rotation(math.pi / 2, 4, "Z")
     first = rot @ (trees[0].matrix_world.translation * MM)
-    frame = Matrix.Translation((0, -first.y, 0)) @ rot
+    frame = Matrix.Translation((-args.row * args.row_spacing_mm * MM,
+                                args.col_start * args.tree_spacing_mm * MM - first.y, 0)) @ rot
 
+    placements_file = out / "placements.json"
+    placements = json.loads(placements_file.read_text()) if placements_file.exists() else {}
+    bark = prepare(trees, args)
+    for t in trees:
+        counts = export_tree(t, bark[t.name], out, args)
+        m = frame @ to_m(t.matrix_world)
+        placements[t.name] = [[m[r][c] for c in range(4)] for r in range(4)]
+        total = sum(v for k, v in counts.items() if k != "n_flowers")
+        print(f"{t.name}: at x={m.translation.x:.2f} y={m.translation.y:.2f} m, {counts['n_flowers']} flowers, "
+              f"{total} triangles {counts}", flush=True)
+    placements_file.write_text(json.dumps(placements, indent=1))
+    compose(out, placements, args)
+
+
+def compose(out, placements, args):
+    """orchard.usda: every recorded tree, referenced and placed, plus the ground."""
     stage = Usd.Stage.CreateNew(str(out / "orchard.usda"))
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     orchard = UsdGeom.Xform.Define(stage, "/Orchard")
     stage.SetDefaultPrim(orchard.GetPrim())
-
-    bark = prepare(trees, args)
     xs, ys = [], []
-    for t in trees:
-        counts = export_tree(t, bark[t.name], out, args)
-        m = frame @ to_m(t.matrix_world)
-        prim = UsdGeom.Xform.Define(stage, f"/Orchard/{t.name}")
-        prim.GetPrim().GetReferences().AddReference(f"./{t.name}.usdc")
+    for name in sorted(placements):
+        m = Matrix(placements[name])
+        prim = UsdGeom.Xform.Define(stage, f"/Orchard/{name}")
+        prim.GetPrim().GetReferences().AddReference(f"./{name}.usdc")
         prim.AddTransformOp().Set(gf(m))
-        xs.append(m.translation.x); ys.append(m.translation.y)
-        total = sum(v for k, v in counts.items() if k != "n_flowers")
-        print(f"{t.name}: at x={m.translation.x:.2f} y={m.translation.y:.2f} m, {counts['n_flowers']} flowers, "
-              f"{total} triangles {counts}", flush=True)
+        xs.append(m.translation.x)
+        ys.append(m.translation.y)
 
     # Ground: a flat textured quad covering the alleys and headlands, with a static collider.
-    grass_texture(out / "textures" / "grass.png")
+    if not (out / "textures" / "grass.png").exists():
+        grass_texture(out / "textures" / "grass.png")
     x0, x1 = min(xs) - args.ground_margin_x, max(xs) + args.ground_margin_x
     y0, y1 = min(ys) - args.ground_margin_y, max(ys) + args.ground_margin_y
     gmats = Materials(stage, "/Orchard", out)
@@ -541,7 +580,7 @@ def main():
     ground = write_mesh(stage, "/Orchard/Ground", arr, gmat, "ground")
     UsdPhysics.CollisionAPI.Apply(ground.GetPrim())
     stage.GetRootLayer().Save()
-    print(f"wrote {out}/orchard.usda with {len(trees)} trees", flush=True)
+    print(f"wrote {out}/orchard.usda with {len(placements)} trees", flush=True)
 
 
 if __name__ == "__main__":
