@@ -54,6 +54,10 @@ def parse_args():
                     help="nominal row spacing in the .blend (generate_orchard.py ORCHARD_LAYOUT)")
     ap.add_argument("--thick-radius-mm", type=float, default=3.0,
                     help="branches at least this radius get colliders. Sapling scaffolds are ~4 mm, twigs ~1.6 mm")
+    ap.add_argument("--ground-margin-x", type=float, default=6.0,
+                    help="ground extends this far (m) beyond the outer rows, covering the driving alleys")
+    ap.add_argument("--ground-margin-y", type=float, default=5.0,
+                    help="ground extends this far (m) past both row ends")
     ap.add_argument("--twig-ratio", type=float, default=0.2)
     ap.add_argument("--branch-ratio", type=float, default=0.6)
     ap.add_argument("--petal-ratio", type=float, default=0.25)
@@ -523,9 +527,10 @@ def main():
         print(f"{t.name}: at x={m.translation.x:.2f} y={m.translation.y:.2f} m, {counts['n_flowers']} flowers, "
               f"{total} triangles {counts}", flush=True)
 
-    # Ground: a flat textured quad 2 m beyond the trees, with a static collider.
+    # Ground: a flat textured quad covering the alleys and headlands, with a static collider.
     grass_texture(out / "textures" / "grass.png")
-    x0, x1, y0, y1 = min(xs) - 2.5, max(xs) + 2.5, min(ys) - 2.5, max(ys) + 2.5
+    x0, x1 = min(xs) - args.ground_margin_x, max(xs) + args.ground_margin_x
+    y0, y1 = min(ys) - args.ground_margin_y, max(ys) + args.ground_margin_y
     gmats = Materials(stage, "/Orchard", out)
     gmat = gmats.make("Ground", diffuse=out / "textures" / "grass.png", rough_value=0.9)
     tile = 2.0  # metres per texture repeat
