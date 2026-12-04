@@ -377,6 +377,19 @@ def _parse_args():
              "everywhere, like the pedicel.",
     )
     parser.add_argument(
+        "--bark-library", default=None,
+        help="Directory of bark texture sets (assets/bark_library/<name>/ "
+             "with diffuse, normal, roughness, ao .jpg). Every camera pose "
+             "gives each tree a random one of them or the beech bark, with a "
+             "small hue / saturation / value jitter.",
+    )
+    parser.add_argument(
+        "--leaf-dr", action="store_true", default=False,
+        help="Randomise the leaf material per tree and camera pose: hue, "
+             "saturation, value (reflected and transmitted light alike) and "
+             "a roughness scale (LEAF_DR).",
+    )
+    parser.add_argument(
         "--petal-texture-atlas", default=None,
         help="PNG atlas of real petal patches (scripts/build_petal_atlas.py), "
              "a square grid described by the JSON next to it. Each flower's "
@@ -507,6 +520,8 @@ def _parse_args():
         CONFIG["full_resolution"] = tuple(args.full_resolution)
     CONFIG["petal_tint"] = args.petal_tint
     CONFIG["petal_texture_atlas"] = args.petal_texture_atlas
+    CONFIG["bark_library"] = args.bark_library
+    CONFIG["leaf_dr"] = args.leaf_dr
     CONFIG["material_dr"] = args.material_dr
     CONFIG["sepal_label"] = args.sepal_label
     CONFIG["receptacle_label"] = args.receptacle_label
@@ -1117,6 +1132,142 @@ def apply_real_petal_textures(flower_map, atlas_path, seed):
     print(f"  ✓ Real petal textures: {len(flower_map)} flowers from a {grid}x{grid} atlas")
 
 
+# Uniform ranges for --leaf-dr and the --bark-library jitter. Hue is the Hue/
+# Saturation/Value node's input, where 0.5 leaves the hue alone and +-0.05 is
+# +-18 degrees: yellow-green young leaves to blue-green older ones.
+LEAF_DR = {"hue": (0.45, 0.55), "sat": (0.6, 1.3), "val": (0.6, 1.4), "rough": (0.7, 1.3)}
+BARK_JITTER = {"hue": (0.47, 0.53), "sat": (0.7, 1.2), "val": (0.6, 1.4)}
+
+
+class SceneMaterialDR:
+    """Bark library and leaf randomisation, redrawn for every camera pose.
+
+    Shared materials read per-object properties through OBJECT attribute
+    nodes, so one material serves every tree and the variation lives on the
+    objects. Draws come from their own generator seeded by (seed, pose), so
+    they neither disturb the module `random` that picks camera poses and
+    tiles nor change when a render is split into pose ranges.
+    """
+
+    def __init__(self, bark_library, leaf_dr, seed):
+        import bpy
+
+        self.seed = 0 if seed is None else seed
+        self.trees = [o for o in bpy.data.objects if o.name.startswith("AppleTree_") and o.type == "MESH"]
+        self.leaves = [o for o in bpy.data.objects if o.name.startswith("leaves") and o.type == "MESH"]
+        self.barks = []
+        if bark_library:
+            beech = Path(__file__).resolve().parents[1] / "assets" / "beech_bark_thspcaes_4k"
+            sets = [("beech", {"diffuse": beech / "Beech_Bark_thspcaes_4K_BaseColor.jpg",
+                               "normal": beech / "Beech_Bark_thspcaes_4K_Normal.jpg",
+                               "roughness": beech / "Beech_Bark_thspcaes_4K_Roughness.jpg",
+                               "ao": beech / "Beech_Bark_thspcaes_4K_AO.jpg"})]
+            for d in sorted(Path(bark_library).iterdir()):
+                if (d / "diffuse.jpg").exists():
+                    sets.append((d.name, {k: d / f"{k}.jpg" for k in ("diffuse", "normal", "roughness", "ao")}))
+            self.barks = [self._bark_material(name, tex) for name, tex in sets]
+            print(f"  ✓ Bark library: {', '.join(n for n, _ in sets)}")
+        self.leaf_dr = leaf_dr
+        if leaf_dr:
+            self._rewire_leaf_material()
+            print(f"  ✓ Leaf material DR: {len(self.leaves)} leaf objects, {LEAF_DR}")
+
+    @staticmethod
+    def _attr(nodes, name, loc):
+        a = nodes.new("ShaderNodeAttribute")
+        a.attribute_type = "OBJECT"
+        a.attribute_name = name
+        a.location = loc
+        return a
+
+    def _hsv(self, nodes, links, colour_socket, prefix, loc):
+        """A Hue/Saturation/Value node on colour_socket driven by <prefix>_hue/_sat/_val."""
+        hsv = nodes.new("ShaderNodeHueSaturation")
+        hsv.location = loc
+        links.new(colour_socket, hsv.inputs["Color"])
+        for i, (k, sock) in enumerate((("hue", "Hue"), ("sat", "Saturation"), ("val", "Value"))):
+            a = self._attr(nodes, f"{prefix}_{k}", (loc[0] - 250, loc[1] - 120 * i))
+            links.new(a.outputs["Fac"], hsv.inputs[sock])
+        return hsv.outputs["Color"]
+
+    def _bark_material(self, name, tex):
+        import bpy
+
+        mat = bpy.data.materials.new(f"BarkDR_{name}")
+        mat.use_nodes = True
+        nodes, links = mat.node_tree.nodes, mat.node_tree.links
+        nodes.clear()
+        out = nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+        links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+        coord = nodes.new("ShaderNodeTexCoord")
+        mapping = nodes.new("ShaderNodeMapping")
+        mapping.inputs["Scale"].default_value = (4.0, 1.0, 1.0)  # as the beech bark material
+        links.new(coord.outputs["UV"], mapping.inputs["Vector"])
+
+        def image(key, colour):
+            t = nodes.new("ShaderNodeTexImage")
+            t.image = bpy.data.images.load(str(tex[key]), check_existing=True)
+            t.image.colorspace_settings.name = "sRGB" if colour else "Non-Color"
+            links.new(mapping.outputs["Vector"], t.inputs["Vector"])
+            return t
+
+        base = image("diffuse", True)
+        ao = image("ao", False)
+        mix = nodes.new("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        mix.blend_type = "MULTIPLY"
+        mix.inputs["Factor"].default_value = 0.5
+        links.new(base.outputs["Color"], mix.inputs["A"])
+        links.new(ao.outputs["Color"], mix.inputs["B"])
+        links.new(self._hsv(nodes, links, mix.outputs["Result"], "bark", (-200, 300)), bsdf.inputs["Base Color"])
+        links.new(image("roughness", False).outputs["Color"], bsdf.inputs["Roughness"])
+        nmap = nodes.new("ShaderNodeNormalMap")
+        links.new(image("normal", False).outputs["Color"], nmap.inputs["Color"])
+        links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+        return mat
+
+    def _rewire_leaf_material(self):
+        import bpy
+
+        mat = bpy.data.materials.get("AppleLeaf_Material")
+        if mat is None:
+            return
+        nodes, links = mat.node_tree.nodes, mat.node_tree.links
+        bsdf = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
+        translucent = next((n for n in nodes if n.type == "BSDF_TRANSLUCENT"), None)
+        for target, loc in ((bsdf.inputs["Base Color"], (-150, 500)),
+                            (translucent.inputs["Color"] if translucent else None, (-150, -500))):
+            if target is None or not target.links:
+                continue
+            src = target.links[0].from_socket
+            links.remove(target.links[0])
+            links.new(self._hsv(nodes, links, src, "leaf", loc), target)
+        rough = bsdf.inputs["Roughness"]
+        if rough.links:
+            src = rough.links[0].from_socket
+            links.remove(rough.links[0])
+            mul = nodes.new("ShaderNodeMath")
+            mul.operation = "MULTIPLY"
+            mul.use_clamp = True
+            links.new(src, mul.inputs[0])
+            links.new(self._attr(nodes, "leaf_rough", (-400, -150)).outputs["Fac"], mul.inputs[1])
+            links.new(mul.outputs["Value"], rough)
+
+    def draw(self, pose_idx):
+        rng = np.random.default_rng([self.seed, pose_idx, 7919])
+        for tree in self.trees:
+            if self.barks:
+                tree.material_slots[0].material = self.barks[rng.integers(len(self.barks))]
+            for k, (lo, hi) in BARK_JITTER.items():
+                tree[f"bark_{k}"] = float(rng.uniform(lo, hi))
+        # The trees carry the leaf material in a second slot too; an unset
+        # property reads as 0 (black), so they get the leaf draw as well.
+        for leaf in self.leaves + self.trees:
+            for k, (lo, hi) in LEAF_DR.items():
+                leaf[f"leaf_{k}"] = float(rng.uniform(lo, hi)) if self.leaf_dr else (0.5 if k == "hue" else 1.0)
+
+
 # Ranges each flower's petal shader draws from under --material-dr, uniform.
 # The fixed petal shader sits at roughness from its texture, specular 0.5 and
 # no subsurface, transmission or sheen; these span well past it both ways.
@@ -1667,6 +1818,9 @@ def generate_dataset():
         randomize_petal_materials(flower_map, CONFIG.get("seed"))
     if CONFIG.get("petal_texture_atlas"):
         apply_real_petal_textures(flower_map, CONFIG["petal_texture_atlas"], CONFIG.get("seed"))
+    scene_dr = None
+    if CONFIG.get("bark_library") or CONFIG.get("leaf_dr"):
+        scene_dr = SceneMaterialDR(CONFIG.get("bark_library"), CONFIG.get("leaf_dr"), CONFIG.get("seed"))
 
     # Pick the sky pool that matches the domain being rendered for. The old
     # flat "hdri_files" list is kept as the fallback so an older config still
@@ -1748,6 +1902,8 @@ def generate_dataset():
         exposure = random.uniform(*CONFIG["exposure_range"])
         scene.view_settings.exposure = exposure
         setup_hdri(hdri)
+        if scene_dr is not None:
+            scene_dr.draw(pose_idx)
 
         cam2world = bproc.math.build_transformation_mat(location, rotation)
         bproc.camera.add_camera_pose(cam2world)

@@ -286,6 +286,18 @@ build_batch results/realtex/ds_fold{k} data/processed/realtex{k}_procedural 1830
     return jobs
 
 
+def scenedr_series():
+    """v3 procedural with a random bark per tree and pose and randomised leaves."""
+    jobs = [(5, "scenedr_render", """render_dataset results/scenedr/ds --orchard results/fair_v3/orchard_procedural.blend \\
+    --num-images 70 --seed 42 --scenario basler --full-resolution 5328 4608 \\
+    --bark-library assets/bark_library --leaf-dr
+build_batch results/scenedr/ds data/processed/scenedr_procedural 1830
+""", {"ram": 50, "blockedby": "bigram", "after_external": "sf01_smoke_scenedr"})]
+    jobs += mix_series("scenedr", prio=5)
+    jobs[1] = (*jobs[1][:3], {"after": "scenedr_render"})
+    return jobs
+
+
 def mix_series(arm="mix", prio=6):
     tests = " ".join(f"experiments/configs/{arm}/test_fold{k}_{s}.yaml" for k in range(3)
                      for s in ("real_test_interior", "real_test"))
@@ -327,7 +339,7 @@ def full_names(fn):
     return {name: f"sf{prio:02d}_{n:03d}_{name}" for n, (prio, name, _, _) in enumerate(fn())}
 
 
-SERIES = {"realtex": realtex_series, "mix": mix_series, "mix4": mix4_series, "orin": orin_series, "training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "archres": archres_series, "dr": dr_series, "cut": cut_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
+SERIES = {"scenedr": scenedr_series, "realtex": realtex_series, "mix": mix_series, "mix4": mix4_series, "orin": orin_series, "training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "archres": archres_series, "dr": dr_series, "cut": cut_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
 
 
 def main():

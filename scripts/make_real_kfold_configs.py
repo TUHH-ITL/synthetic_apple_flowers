@@ -44,6 +44,8 @@ INITS = {
     "realtex": str(ROOT / "results/realtex/fold{fold}/train/model_final.pth"),
     "mix": ROOT / "results/mix/train/model_final.pth",
     "mix4": ROOT / "results/mix4/train/model_final.pth",
+    # v3 procedural with randomised bark and leaf materials (scripts/make_scenedr_configs.py).
+    "scenedr": ROOT / "results/scenedr/train/model_final.pth",
 }
 SUBSETS = {"train_1f_a": (1500, 100), "train_1f_b": (1500, 100), "train_3f": (3000, 200), "train_3f_b": (3000, 200),
            "train_6f": (4500, 250), "train_all": (6000, 300)}
