@@ -299,7 +299,9 @@ build_batch results/scenedr/ds data/processed/scenedr_procedural 1830
 
 
 def treedr_series():
-    """Gnarlier trees (--tree-dr) with blown-out skies on 40 % of poses.
+    """Gnarlier trees (--tree-dr) with blown-out skies on 20 % of poses: real
+    tiles clip 7.5 % of pixels against 4 % synthetic, and a smoke pose at x11
+    clipped 30 %, so 40 % of poses overshot the real share.
 
     Eight trees, built as four 1x2 orchards (tree-shape offsets 0/2/4/6): one
     8-tree scene with 70 clusters per tree takes Blender hours to build, as
@@ -311,7 +313,7 @@ def treedr_series():
         name = f"treedr_render_o{off}"
         chunks.append(name)
         jobs.append((5, name, f"""render_dataset results/treedr/ds_chunks/o{off} --orchard results/treedr/orchard_o{off}.blend \\
-    --num-images 70 --pose-range {cuts[i]} {cuts[i + 1]} --seed 42 --scenario basler --full-resolution 5328 4608 --sky-blowout 0.4
+    --num-images 70 --pose-range {cuts[i]} {cuts[i + 1]} --seed 42 --scenario basler --full-resolution 5328 4608 --sky-blowout 0.2
 """, {"ram": 50, "blockedby": "bigram", "after_external": "sf01_smoke_treedr"}))
     chunk_dirs = " ".join(f"results/treedr/ds_chunks/o{off}" for off in (0, 2, 4, 6))
     jobs.append((5, "treedr_merge", f"""[ -f results/treedr/ds/coco_annotations.json ] || $PY scripts/merge_render_chunks.py --out results/treedr/ds {chunk_dirs}
