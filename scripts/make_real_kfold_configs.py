@@ -46,6 +46,11 @@ INITS = {
     "mix4": ROOT / "results/mix4/train/model_final.pth",
     # v3 procedural with randomised bark and leaf materials (scripts/make_scenedr_configs.py).
     "scenedr": ROOT / "results/scenedr/train/model_final.pth",
+    # Gnarlier trees and blown-out skies (scripts/make_treedr_configs.py), and
+    # renders composited over each fold's own inpainted real backgrounds
+    # (scripts/make_realbg_configs.py).
+    "treedr": ROOT / "results/treedr/train/model_final.pth",
+    "realbg": str(ROOT / "results/realbg/fold{fold}/train/model_final.pth"),
 }
 SUBSETS = {"train_1f_a": (1500, 100), "train_1f_b": (1500, 100), "train_3f": (3000, 200), "train_3f_b": (3000, 200),
            "train_6f": (4500, 250), "train_all": (6000, 300)}

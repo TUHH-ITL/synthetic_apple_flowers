@@ -298,6 +298,55 @@ build_batch results/scenedr/ds data/processed/scenedr_procedural 1830
     return jobs
 
 
+def treedr_series():
+    """Gnarlier trees (--tree-dr) with blown-out skies on 40 % of poses.
+
+    Eight trees, built as four 1x2 orchards (tree-shape offsets 0/2/4/6): one
+    8-tree scene with 70 clusters per tree takes Blender hours to build, as
+    object creation slows with the object count. The 70 baseline poses are
+    split over the four orchards and the chunks merged."""
+    cuts = [0, 18, 35, 53, 70]
+    jobs, chunks = [], []
+    for i, off in enumerate((0, 2, 4, 6)):
+        name = f"treedr_render_o{off}"
+        chunks.append(name)
+        jobs.append((5, name, f"""render_dataset results/treedr/ds_chunks/o{off} --orchard results/treedr/orchard_o{off}.blend \\
+    --num-images 70 --pose-range {cuts[i]} {cuts[i + 1]} --seed 42 --scenario basler --full-resolution 5328 4608 --sky-blowout 0.4
+""", {"ram": 50, "blockedby": "bigram", "after_external": "sf01_smoke_treedr"}))
+    chunk_dirs = " ".join(f"results/treedr/ds_chunks/o{off}" for off in (0, 2, 4, 6))
+    jobs.append((5, "treedr_merge", f"""[ -f results/treedr/ds/coco_annotations.json ] || $PY scripts/merge_render_chunks.py --out results/treedr/ds {chunk_dirs}
+build_batch results/treedr/ds data/processed/treedr_procedural 1830
+""", {"ram": 20, "after": " ".join(chunks)}))
+    first = len(jobs)
+    jobs += mix_series("treedr", prio=5)
+    jobs[first] = (*jobs[first][:3], {"after": "treedr_merge"})
+    return jobs
+
+
+def realbg_series():
+    """v3 procedural rendered with a transparent sky, composited per fold over
+    that fold's inpainted real training tiles (scripts/real_backgrounds.py)."""
+    jobs = [(5, "realbg_render", """render_dataset results/realbg/ds --orchard results/fair_v3/orchard_procedural.blend \\
+    --num-images 70 --seed 42 --scenario basler --full-resolution 5328 4608 --transparent-bg
+""", {"ram": 50, "blockedby": "bigram", "after_external": "sf01_smoke_realbg"})]
+    for k in range(3):
+        build = f"realbg_build_fold{k}"
+        jobs.append((5, build, f"""[ -f results/realbg/ds_fold{k}/.done ] || {{ rm -rf results/realbg/ds_fold{k} && \\
+  $PY scripts/real_backgrounds.py composite --render results/realbg/ds --backgrounds results/realbg/bg_fold{k} \\
+    --out results/realbg/ds_fold{k} --seed {k} && touch results/realbg/ds_fold{k}/.done; }}
+build_batch results/realbg/ds_fold{k} data/processed/realbg{k}_procedural 1830
+""", {"ram": 20, "after": "realbg_render"}))
+        train = f"realbg_train_fold{k}"
+        tests = " ".join(f"experiments/configs/realbg/test_fold{k}_{s}.yaml" for s in ("real_test_interior", "real_test"))
+        jobs.append((5, train, f"train_and_test experiments/configs/realbg/train_fold{k}.yaml {tests}\n",
+                     {"after": build}))
+        for seed in ("", "_s43"):
+            for subset in ["train_1f_a", "train_1f_b", "train_3f", "train_3f_b", "train_6f", "train_all"]:
+                jobs.append((5, f"kf_{k}_realbg_{subset}{seed}", kfold_job(f"fold{k}_realbg_{subset}{seed}"),
+                             {"after": train}))
+    return jobs
+
+
 def mix_series(arm="mix", prio=6):
     tests = " ".join(f"experiments/configs/{arm}/test_fold{k}_{s}.yaml" for k in range(3)
                      for s in ("real_test_interior", "real_test"))
@@ -339,7 +388,7 @@ def full_names(fn):
     return {name: f"sf{prio:02d}_{n:03d}_{name}" for n, (prio, name, _, _) in enumerate(fn())}
 
 
-SERIES = {"scenedr": scenedr_series, "realtex": realtex_series, "mix": mix_series, "mix4": mix4_series, "orin": orin_series, "training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "archres": archres_series, "dr": dr_series, "cut": cut_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
+SERIES = {"treedr": treedr_series, "realbg": realbg_series, "scenedr": scenedr_series, "realtex": realtex_series, "mix": mix_series, "mix4": mix4_series, "orin": orin_series, "training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "archres": archres_series, "dr": dr_series, "cut": cut_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
 
 
 def main():

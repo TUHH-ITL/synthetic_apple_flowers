@@ -384,6 +384,12 @@ def _parse_args():
              "small hue / saturation / value jitter.",
     )
     parser.add_argument(
+        "--sky-blowout", type=float, default=0.0, metavar="P",
+        help="With probability P per camera pose, brighten the sky seen "
+             "directly by the camera (not the light it casts) by a random "
+             "SKY_BLOWOUT factor, so it clips to white as in the real frames.",
+    )
+    parser.add_argument(
         "--leaf-dr", action="store_true", default=False,
         help="Randomise the leaf material per tree and camera pose: hue, "
              "saturation, value (reflected and transmitted light alike) and "
@@ -522,6 +528,7 @@ def _parse_args():
     CONFIG["petal_texture_atlas"] = args.petal_texture_atlas
     CONFIG["bark_library"] = args.bark_library
     CONFIG["leaf_dr"] = args.leaf_dr
+    CONFIG["sky_blowout"] = args.sky_blowout
     CONFIG["material_dr"] = args.material_dr
     CONFIG["sepal_label"] = args.sepal_label
     CONFIG["receptacle_label"] = args.receptacle_label
@@ -677,6 +684,36 @@ def setup_hdri(hdri_filename):
     bproc.world.set_world_background_hdr_img(str(hdri_path), strength=strength)
     print(f"  ✓ HDRI: {hdri_filename} (strength {strength:.2f})")
     return True
+
+
+# Real Basler tiles carry about twice the clipped-white area of the renders
+# (7.5 % against 4.0 % of pixels at min channel >= 250; 12 % against 5 % of
+# tiles over a fifth clipped): an auto-exposed camera looking up into a
+# bright sky blows it out. Multiplying only the camera-ray sky reproduces
+# that without changing the light on the tree.
+SKY_BLOWOUT = (3.0, 12.0)  # log-uniform factor on the camera-ray sky
+
+
+def set_sky_blowout(factor):
+    """Scale the world background as seen by camera rays only (1 = off)."""
+    nodes = bpy.context.scene.world.node_tree.nodes
+    links = bpy.context.scene.world.node_tree.links
+    bg = next(n for n in nodes if n.type == "BACKGROUND")
+    lp = nodes.get("SkyBlowoutPath") or nodes.new("ShaderNodeLightPath")
+    lp.name = "SkyBlowoutPath"
+    mul = nodes.get("SkyBlowoutScale") or nodes.new("ShaderNodeMath")
+    mul.name = "SkyBlowoutScale"
+    mul.operation = "MULTIPLY_ADD"  # is_camera * (s * (f - 1)) + s
+    s = bg.inputs["Strength"].default_value
+    mul.inputs[1].default_value = s * (factor - 1.0)
+    mul.inputs[2].default_value = s
+    if not mul.inputs[0].is_linked:
+        links.new(lp.outputs["Is Camera Ray"], mul.inputs[0])
+    if factor == 1.0:
+        for link in list(bg.inputs["Strength"].links):
+            links.remove(link)
+    elif not bg.inputs["Strength"].is_linked:
+        links.new(mul.outputs["Value"], bg.inputs["Strength"])
 
 
 def get_camera_pose_realistic(
@@ -1902,6 +1939,11 @@ def generate_dataset():
         exposure = random.uniform(*CONFIG["exposure_range"])
         scene.view_settings.exposure = exposure
         setup_hdri(hdri)
+        if CONFIG.get("sky_blowout"):
+            r = np.random.default_rng([CONFIG.get("seed") or 0, pose_idx, 4243])
+            f = float(np.exp(r.uniform(*np.log(SKY_BLOWOUT)))) if r.random() < CONFIG["sky_blowout"] else 1.0
+            set_sky_blowout(f)
+            print(f"  ✓ Sky blowout x{f:.1f}")
         if scene_dr is not None:
             scene_dr.draw(pose_idx)
 

@@ -244,6 +244,10 @@ def _parse_args() -> argparse.Namespace:
              "instances from about 38 %% buds to about 20 %%.",
     )
     parser.add_argument(
+        "--tree-dr", action="store_true",
+        help="Randomise tree geometry per tree towards thicker, gnarlier wood with more spurs (TREE_DR).",
+    )
+    parser.add_argument(
         "--tree-shape-offset", type=int, default=0,
         help="Add this to every tree's index when seeding its shape (chunked orchards).",
     )
@@ -261,6 +265,14 @@ def _parse_args() -> argparse.Namespace:
 # (scripts/export_isaac_orchard.py) offsets the index per chunk, so chunk k
 # grows the trees a whole orchard would have at those positions.
 TREE_SHAPE_OFFSET = 0
+
+# --tree-dr: each tree draws a gnarl factor g in [0, 1] and is pushed from the
+# pruned-spindle defaults towards an older, rougher tree: thicker trunk and
+# scaffolds, thicker twigs, a fourth branch level with more and shorter spurs,
+# and more crooked wood. The error analysis found most synthetic-only false
+# detections on bark, branch forks and twigs against the sky, and the default
+# trees are thin and smooth next to the real Elstar spindles.
+TREE_DR = False
 
 ORCHARD_LAYOUT = {
     "rows": 2,
@@ -291,13 +303,15 @@ def random_tree_params(seed_base):
     """
     random.seed(seed_base)
 
-    levels = random.choice(TREE_PARAMS["levels"])
+    g = random.random() if TREE_DR else 0.0
+    levels = 4 if g > 0.4 else random.choice(TREE_PARAMS["levels"])
 
     branches = [
         0,
         random.randint(*TREE_PARAMS["branches_l1"]),
         random.randint(*TREE_PARAMS["branches_l2"]) if levels >= 3 else 0,
-        random.randint(*TREE_PARAMS["branches_l3"]) if levels >= 4 else 0,
+        random.randint(TREE_PARAMS["branches_l3"][0], TREE_PARAMS["branches_l3"][1] + round(7 * g))
+        if levels >= 4 else 0,
     ]
 
     down_angle = [
@@ -356,7 +370,7 @@ def random_tree_params(seed_base):
         random_in_range(TREE_PARAMS["lengthV_l3"]) if levels >= 4 else 0,
     ]
 
-    return {
+    params = {
         "bevel": True,
         "prune": False,
         "showLeaves": True,
@@ -408,6 +422,16 @@ def random_tree_params(seed_base):
         "bend": random_in_range(TREE_PARAMS["bend"]),
         "seed": seed_base,
     }
+    if g:
+        params["ratio"] *= 1 + 0.6 * g
+        params["ratioPower"] -= 0.3 * g
+        params["radiusTweak"][2] += (1.0 - params["radiusTweak"][2]) * g
+        params["radiusTweak"][3] += (0.6 - params["radiusTweak"][3]) * g
+        params["curveV"] = [v * (1 + 0.8 * g) for v in params["curveV"][:3]] + params["curveV"][3:]
+        params["length"][3] *= 1 - 0.4 * g
+        params["minRadius"] += 1.5 * g
+        print(f"  Tree DR: gnarl {g:.2f}")
+    return params
 
 
 def get_tree_position(row, col):
@@ -657,6 +681,7 @@ if __name__ == "__main__":
     random.seed(_args.seed)
 
     TREE_SHAPE_OFFSET = _args.tree_shape_offset
+    TREE_DR = _args.tree_dr
     if _args.rows is not None:
         ORCHARD_LAYOUT["rows"] = _args.rows
     if _args.cols is not None:
