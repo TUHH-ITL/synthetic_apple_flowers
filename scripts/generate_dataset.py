@@ -696,6 +696,8 @@ SKY_BLOWOUT = (3.0, 12.0)  # log-uniform factor on the camera-ray sky
 
 def set_sky_blowout(factor):
     """Scale the world background as seen by camera rays only (1 = off)."""
+    import bpy
+
     nodes = bpy.context.scene.world.node_tree.nodes
     links = bpy.context.scene.world.node_tree.links
     bg = next(n for n in nodes if n.type == "BACKGROUND")
