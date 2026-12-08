@@ -50,8 +50,9 @@ def frames(ds, val_frac, seed):
 
 
 class WoodSet(torch.utils.data.Dataset):
-    def __init__(self, pairs, size, train):
+    def __init__(self, pairs, size, train, backdrop=IGNORE):
         self.pairs, self.size, self.train = pairs, size, train  # size = (w, h)
+        self.backdrop = backdrop
 
     def __len__(self):
         return len(self.pairs)
@@ -59,8 +60,9 @@ class WoodSet(torch.utils.data.Dataset):
     def __getitem__(self, i):
         img = cv2.cvtColor(cv2.imread(str(self.pairs[i][0]), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
         raw = cv2.imread(str(self.pairs[i][1]), cv2.IMREAD_GRAYSCALE)
-        # 255 wood, 0 other mesh, 127 HDRI backdrop (unlabelled: ignored).
-        mask = np.where(raw > 191, 1, np.where(raw < 64, 0, IGNORE)).astype(np.uint8)
+        # 255 wood, 0 other mesh, 127 HDRI backdrop (ignored, or not-wood with
+        # --backdrop background).
+        mask = np.where(raw > 191, 1, np.where(raw < 64, 0, self.backdrop)).astype(np.uint8)
         w, h = self.size
         if self.train:
             # Random scale crop (0.5-1 of the frame, aspect kept), flips, and
@@ -131,6 +133,9 @@ def main():
     ap.add_argument("--eval-every", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--backdrop", choices=("ignore", "background"), default="ignore",
+                    help="HDRI backdrop pixels: left out of the loss, or trained as not-wood. Ignoring "
+                         "them left sky, sun and ground predicted as wood on the lit Isaac frames.")
     a = ap.parse_args()
 
     from transformers import SegformerForSemanticSegmentation
@@ -144,9 +149,10 @@ def main():
         val += v
     print(f"{len(train)} train / {len(val)} val frames from {len(a.data)} render(s)")
     size = tuple(a.size)
-    tl = torch.utils.data.DataLoader(WoodSet(train, size, True), batch_size=a.batch, shuffle=True,
+    backdrop = IGNORE if a.backdrop == "ignore" else 0
+    tl = torch.utils.data.DataLoader(WoodSet(train, size, True, backdrop), batch_size=a.batch, shuffle=True,
                                      num_workers=a.workers, drop_last=True, persistent_workers=a.workers > 0)
-    vl = torch.utils.data.DataLoader(WoodSet(val, size, False), batch_size=a.batch, num_workers=a.workers)
+    vl = torch.utils.data.DataLoader(WoodSet(val, size, False, backdrop), batch_size=a.batch, num_workers=a.workers)
 
     model = SegformerForSemanticSegmentation.from_pretrained(
         a.base, num_labels=2, id2label={0: "background", 1: "wood"}, label2id={"background": 0, "wood": 1},
@@ -197,6 +203,7 @@ input_size: [{size[0]}, {size[1]}]   # w, h: resize the BGR frame to this (INTER
 color: rgb   # convert BGR -> RGB before normalising
 normalize: {{mean: {MEAN.tolist()}, std: {STD.tolist()}}}   # on [0, 1] pixels
 output: softmax over 2 labels at 1/4 input size; take label 1 (wood), resize bilinear to the input frame
+backdrop: {a.backdrop}   # HDRI backdrop pixels in training
 trained_on: {[str(Path(d).resolve()) for d in a.data]}
 val_metrics: metrics.json
 """)
