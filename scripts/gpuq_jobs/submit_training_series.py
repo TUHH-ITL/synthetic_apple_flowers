@@ -286,19 +286,22 @@ build_batch results/realtex/ds_fold{k} data/processed/realtex{k}_procedural 1830
     return jobs
 
 
-def scenedr_series():
+TINT = "--petal-tint results/colour/petal_tint_basler.json"
+
+
+def scenedr_series(arm="scenedr", tint="", prio=5):
     """v3 procedural with a random bark per tree and pose and randomised leaves."""
-    jobs = [(5, "scenedr_render", """render_dataset results/scenedr/ds --orchard results/fair_v3/orchard_procedural.blend \\
+    jobs = [(prio, f"{arm}_render", f"""render_dataset results/{arm}/ds --orchard results/fair_v3/orchard_procedural.blend \\
     --num-images 70 --seed 42 --scenario basler --full-resolution 5328 4608 \\
-    --bark-library assets/bark_library --leaf-dr
-build_batch results/scenedr/ds data/processed/scenedr_procedural 1830
+    --bark-library assets/bark_library --leaf-dr {tint}
+build_batch results/{arm}/ds data/processed/{arm}_procedural 1830
 """, {"ram": 50, "blockedby": "bigram", "after_external": "sf01_smoke_scenedr"})]
-    jobs += mix_series("scenedr", prio=5)
-    jobs[1] = (*jobs[1][:3], {"after": "scenedr_render"})
+    jobs += mix_series(arm, prio=prio)
+    jobs[1] = (*jobs[1][:3], {"after": f"{arm}_render"})
     return jobs
 
 
-def treedr_series():
+def treedr_series(arm="treedr", tint="", prio=5):
     """Gnarlier trees (--tree-dr) with blown-out skies on 20 % of poses: real
     tiles clip 7.5 % of pixels against 4 % synthetic, and a smoke pose at x11
     clipped 30 %, so 40 % of poses overshot the real share.
@@ -310,41 +313,41 @@ def treedr_series():
     cuts = [0, 18, 35, 53, 70]
     jobs, chunks = [], []
     for i, off in enumerate((0, 2, 4, 6)):
-        name = f"treedr_render_o{off}"
+        name = f"{arm}_render_o{off}"
         chunks.append(name)
-        jobs.append((5, name, f"""render_dataset results/treedr/ds_chunks/o{off} --orchard results/treedr/orchard_o{off}.blend \\
-    --num-images 70 --pose-range {cuts[i]} {cuts[i + 1]} --seed 42 --scenario basler --full-resolution 5328 4608 --sky-blowout 0.2
+        jobs.append((prio, name, f"""render_dataset results/{arm}/ds_chunks/o{off} --orchard results/treedr/orchard_o{off}.blend \\
+    --num-images 70 --pose-range {cuts[i]} {cuts[i + 1]} --seed 42 --scenario basler --full-resolution 5328 4608 --sky-blowout 0.2 {tint}
 """, {"ram": 50, "blockedby": "bigram", "after_external": "sf01_smoke_treedr"}))
-    chunk_dirs = " ".join(f"results/treedr/ds_chunks/o{off}" for off in (0, 2, 4, 6))
-    jobs.append((5, "treedr_merge", f"""[ -f results/treedr/ds/coco_annotations.json ] || $PY scripts/merge_render_chunks.py --out results/treedr/ds {chunk_dirs}
-build_batch results/treedr/ds data/processed/treedr_procedural 1830
+    chunk_dirs = " ".join(f"results/{arm}/ds_chunks/o{off}" for off in (0, 2, 4, 6))
+    jobs.append((prio, f"{arm}_merge", f"""[ -f results/{arm}/ds/coco_annotations.json ] || $PY scripts/merge_render_chunks.py --out results/{arm}/ds {chunk_dirs}
+build_batch results/{arm}/ds data/processed/{arm}_procedural 1830
 """, {"ram": 20, "after": " ".join(chunks)}))
     first = len(jobs)
-    jobs += mix_series("treedr", prio=5)
-    jobs[first] = (*jobs[first][:3], {"after": "treedr_merge"})
+    jobs += mix_series(arm, prio=prio)
+    jobs[first] = (*jobs[first][:3], {"after": f"{arm}_merge"})
     return jobs
 
 
-def realbg_series():
+def realbg_series(arm="realbg", tint="", prio=5):
     """v3 procedural rendered with a transparent sky, composited per fold over
     that fold's inpainted real training tiles (scripts/real_backgrounds.py)."""
-    jobs = [(5, "realbg_render", """render_dataset results/realbg/ds --orchard results/fair_v3/orchard_procedural.blend \\
-    --num-images 70 --seed 42 --scenario basler --full-resolution 5328 4608 --transparent-bg
+    jobs = [(prio, f"{arm}_render", f"""render_dataset results/{arm}/ds --orchard results/fair_v3/orchard_procedural.blend \\
+    --num-images 70 --seed 42 --scenario basler --full-resolution 5328 4608 --transparent-bg {tint}
 """, {"ram": 50, "blockedby": "bigram", "after_external": "sf01_smoke_realbg"})]
     for k in range(3):
-        build = f"realbg_build_fold{k}"
-        jobs.append((5, build, f"""[ -f results/realbg/ds_fold{k}/.done ] || {{ rm -rf results/realbg/ds_fold{k} && \\
-  $PY scripts/real_backgrounds.py composite --render results/realbg/ds --backgrounds results/realbg/bg_fold{k} \\
-    --out results/realbg/ds_fold{k} --seed {k} && touch results/realbg/ds_fold{k}/.done; }}
-build_batch results/realbg/ds_fold{k} data/processed/realbg{k}_procedural 1830
-""", {"ram": 20, "after": "realbg_render"}))
-        train = f"realbg_train_fold{k}"
-        tests = " ".join(f"experiments/configs/realbg/test_fold{k}_{s}.yaml" for s in ("real_test_interior", "real_test"))
-        jobs.append((5, train, f"train_and_test experiments/configs/realbg/train_fold{k}.yaml {tests}\n",
+        build = f"{arm}_build_fold{k}"
+        jobs.append((prio, build, f"""[ -f results/{arm}/ds_fold{k}/.done ] || {{ rm -rf results/{arm}/ds_fold{k} && \\
+  $PY scripts/real_backgrounds.py composite --render results/{arm}/ds --backgrounds results/realbg/bg_fold{k} \\
+    --out results/{arm}/ds_fold{k} --seed {k} && touch results/{arm}/ds_fold{k}/.done; }}
+build_batch results/{arm}/ds_fold{k} data/processed/{arm}{k}_procedural 1830
+""", {"ram": 20, "after": f"{arm}_render"}))
+        train = f"{arm}_train_fold{k}"
+        tests = " ".join(f"experiments/configs/{arm}/test_fold{k}_{s}.yaml" for s in ("real_test_interior", "real_test"))
+        jobs.append((prio, train, f"train_and_test experiments/configs/{arm}/train_fold{k}.yaml {tests}\n",
                      {"after": build}))
         for seed in ("", "_s43"):
             for subset in ["train_1f_a", "train_1f_b", "train_3f", "train_3f_b", "train_6f", "train_all"]:
-                jobs.append((5, f"kf_{k}_realbg_{subset}{seed}", kfold_job(f"fold{k}_realbg_{subset}{seed}"),
+                jobs.append((prio, f"kf_{k}_{arm}_{subset}{seed}", kfold_job(f"fold{k}_{arm}_{subset}{seed}"),
                              {"after": train}))
     return jobs
 
@@ -390,7 +393,12 @@ def full_names(fn):
     return {name: f"sf{prio:02d}_{n:03d}_{name}" for n, (prio, name, _, _) in enumerate(fn())}
 
 
-SERIES = {"treedr": treedr_series, "realbg": realbg_series, "scenedr": scenedr_series, "realtex": realtex_series, "mix": mix_series, "mix4": mix4_series, "orin": orin_series, "training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "archres": archres_series, "dr": dr_series, "cut": cut_series, "tint": tint_series, "scale": scale_series, "joint": joint_series}
+SERIES = {"treedr": treedr_series, "realbg": realbg_series, "scenedr": scenedr_series, "realtex": realtex_series, "mix": mix_series, "mix4": mix4_series, "orin": orin_series, "training": series, "m2f": m2f_series, "tintart": tintart_series, "seeds": seeds_series, "seeds2": seeds2_series, "sweep": sweep_series, "archres": archres_series, "dr": dr_series, "cut": cut_series, "tint": tint_series, "scale": scale_series, "joint": joint_series,
+          # The first scenedr/realbg/treedr renders left out the petal tint every other
+          # arm uses (magenta buds); these rerun them with it, behind the wood model.
+          "scenedr_tinted": lambda: scenedr_series("scenedr_tinted", TINT, prio=6),
+          "realbg_tinted": lambda: realbg_series("realbg_tinted", TINT, prio=6),
+          "treedr_tinted": lambda: treedr_series("treedr_tinted", TINT, prio=6)}
 
 
 def main():
