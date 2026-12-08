@@ -305,6 +305,21 @@ SCENARIOS = {
         # is 10 by 9, so a comparison by tile row compared different rows.
         "full_resolution": (4608, 5328),
     },
+    # The thinning arm's wrist camera (ZED X left eye, as the Isaac sim wrist
+    # camera: 1920x1200, fx = fy = 741.6 px, about 105 x 78 degrees, pinhole).
+    # It works 0.25-1.0 m from the canopy, so each pose is a close-up aimed at
+    # one blossom from the alley side rather than a whole-row view, and the
+    # frame is rendered whole as one tile. Mask convention follows the ZED.
+    "wrist": {
+        "max_mask_fragments": 0,  # flower masks are not the target here; keep every frame
+        "mask_min_satellite_px": 20,
+        "lighting": "sun",
+        "full_resolution": (1920, 1200),
+        "tile_size": 1920,
+        "tile_overlap": 0,
+        "camera_K": [[741.6, 0.0, 960.0], [0.0, 741.6, 600.0], [0.0, 0.0, 1.0]],
+        "wrist_distance_range": (250.0, 1000.0),  # mm, camera to aimed blossom
+    },
 }
 
 
@@ -432,6 +447,14 @@ def _parse_args():
              "training data.",
     )
     parser.add_argument(
+        "--wood-masks", action="store_true", default=False,
+        help="Also write wood_masks/<tile>.png: every pixel of a tree mesh "
+             "(trunk, branches and twigs; leaves and flowers are separate "
+             "objects), 255 = wood, 0 = other mesh, 127 = HDRI backdrop "
+             "(unknown: ignore it in the loss). For the thinning arm's wood segmentation "
+             "model; the flower annotations are unchanged.",
+    )
+    parser.add_argument(
         "--dump-segmaps", action="store_true", default=False,
         help="Diagnostic: also write the raw per-tile instance segmap and its "
              "attribute map, before harmonisation, so the occluder behind a "
@@ -499,6 +522,7 @@ def _parse_args():
     CONFIG["scenario"] = args.scenario
     CONFIG["hide_leaves"] = args.hide_leaves
     CONFIG["dump_segmaps"] = args.dump_segmaps
+    CONFIG["wood_masks"] = args.wood_masks
     if args.scenario:
         CONFIG.update(SCENARIOS[args.scenario])
     if args.lighting:
@@ -594,6 +618,8 @@ def setup_rendering():
     # Must match full_resolution so render borders crop at the right pixel scale.
     full_width, full_height = CONFIG["full_resolution"]
     bproc.camera.set_resolution(full_width, full_height)
+    if CONFIG.get("camera_K"):
+        bproc.camera.set_intrinsics_from_K_matrix(np.array(CONFIG["camera_K"]), full_width, full_height)
 
     import bpy
     for cam in bpy.data.cameras:
@@ -764,6 +790,35 @@ def get_camera_pose_realistic(
     rotation_matrix = z_rotation @ rotation_matrix
 
     return location, rotation_matrix, target_height
+
+
+def get_wrist_pose(tree_position, flowers):
+    """Wrist-camera pose: aim at a random blossom of this tree from the alley.
+
+    The camera sits wrist_distance_range from the blossom, off the alley
+    direction (-Y) by up to 40 degrees in azimuth and -20..+30 degrees in
+    elevation, as the arm reaches in from the alley. Returns the same triple as
+    get_camera_pose_realistic, with the blossom's height as the aim height.
+    """
+    import bpy  # noqa: F401  (matrix_world needs a live scene)
+
+    # Placed blossoms only: the Flower_NNN library variants sit unrendered
+    # near the origin.
+    flowers = [f for f in flowers if f.name.startswith("Flower_C")]
+    near = [f for f in flowers
+            if abs(f.matrix_world.translation.x - tree_position[0]) < 1000.0
+            and abs(f.matrix_world.translation.y - tree_position[1]) < 1000.0]
+    target = np.array((random.choice(near or flowers)).matrix_world.translation)
+    distance = random.uniform(*CONFIG["wrist_distance_range"])
+    az = math.radians(random.uniform(-40.0, 40.0))
+    el = math.radians(random.uniform(-20.0, 30.0))
+    direction = np.array([math.sin(az) * math.cos(el), -math.cos(az) * math.cos(el), math.sin(el)])
+    location = target + distance * direction
+    rotation = bproc.camera.rotation_from_forward_vec(target - location)
+    roll = math.radians(random.uniform(-15.0, 15.0))  # the wrist is not held level
+    c, s_ = math.cos(roll), math.sin(roll)
+    rotation = rotation @ np.array([[c, -s_, 0], [s_, c, 0], [0, 0, 1]])
+    return location, rotation, float(target[2])
 
 
 def get_trees_in_orchard():
@@ -1923,9 +1978,12 @@ def generate_dataset():
         tree_idx = pose_idx % len(trees)
         tree = trees[tree_idx]
 
-        location, rotation, aim_height = get_camera_pose_realistic(
-            tree["position"], pose_idx=pose_idx, num_poses=CONFIG["num_images"],
-        )
+        if CONFIG.get("wrist_distance_range"):
+            location, rotation, aim_height = get_wrist_pose(tree["position"], all_flowers)
+        else:
+            location, rotation, aim_height = get_camera_pose_realistic(
+                tree["position"], pose_idx=pose_idx, num_poses=CONFIG["num_images"],
+            )
 
         print(f"\n  Camera pose {pose_idx + 1}/{CONFIG['num_images']}:")
         print(
@@ -2215,6 +2273,31 @@ def generate_dataset():
             })
     with open(output_dir / "petal_groups.json", "w") as f:
         json.dump(petal_groups, f)
+
+    # The tree mesh (AppleTree_*) is bark only -- leaves are their own objects
+    # and flowers are separate too -- so wood is every pixel of that instance.
+    # Written from the harmonised, index-aligned lists, so wood_masks/<i>.png
+    # pairs with the COCO writer's images/<i>.png.
+    if CONFIG.get("wood_masks"):
+        from PIL import Image
+
+        wood_dir = output_dir / "wood_masks"
+        wood_dir.mkdir(exist_ok=True)
+        wood_px = 0
+        for frame, (segmap, attrs) in enumerate(
+            zip(data["instance_segmaps"], data["instance_attribute_maps"]),
+        ):
+            ids = [a["idx"] for a in attrs if str(a.get("name", "")).startswith("AppleTree_")]
+            wood = np.isin(segmap, ids)
+            wood_px += int(wood.sum())
+            # The HDRI backdrop holds photographed trees whose wood is not
+            # labelled: mark every pixel no mesh covers as unknown (127).
+            objects = [a["idx"] for a in attrs if a.get("idx", 0) != 0]
+            out = np.where(wood, 255, np.where(np.isin(segmap, objects), 0, 127)).astype(np.uint8)
+            Image.fromarray(out).save(str(wood_dir / f"{frame:06d}.png"))
+        total_px = sum(m.size for m in data["instance_segmaps"]) or 1
+        print(f"  Saved {len(data['instance_segmaps'])} wood masks to {wood_dir}/ "
+              f"({100 * wood_px / total_px:.1f} % of pixels wood)")
 
     # bproc COCO writer requires frame_start/frame_end to match the data length.
     scene.frame_start = 0

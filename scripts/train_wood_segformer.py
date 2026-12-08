@@ -1,0 +1,207 @@
+"""Train a binary wood (trunk + branches + twigs) segmenter for the thinning arm.
+
+The arm's obstacle map is built from the wrist depth camera; only wood is a
+hard obstacle, so the map keeps the pixels this model calls wood. Training data
+is a `generate_dataset.py --scenario wrist --wood-masks` render: images/<i>.png
+next to wood_masks/<i>.png (255 = wood). Validation is split off by camera pose
+(tile_metadata.json), so near-duplicate frames never straddle the split.
+
+Model: SegFormer (HF transformers), ADE20K-pretrained, 2 labels. Thin, long
+structures suit dense semantic segmentation better than instance masks. Loss is
+cross-entropy plus soft Dice on the wood class, computed at full input size.
+
+The output dir holds the save_pretrained weights, wood_segformer.yaml (the
+oskar_detection model file: preprocessing the inference side must repeat) and
+metrics.json.
+
+    python scripts/train_wood_segformer.py --data DS [DS ...] --out DIR [--iters 20000]
+"""
+import argparse
+import json
+import math
+import random
+from pathlib import Path
+
+import cv2
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+BASE = "nvidia/segformer-b2-finetuned-ade-512-512"
+MEAN = np.array([0.485, 0.456, 0.406], np.float32)  # ImageNet, RGB
+STD = np.array([0.229, 0.224, 0.225], np.float32)
+IGNORE = 255
+
+
+def frames(ds, val_frac, seed):
+    """(image, mask) path pairs of one render, split by camera pose."""
+    ds = Path(ds)
+    meta = json.load(open(ds / "tile_metadata.json"))["tiles"]
+    poses = sorted({t["pose_idx"] for t in meta})
+    rng = random.Random(seed)
+    n_val = max(1, round(val_frac * len(poses))) if val_frac > 0 else 0
+    val_poses = set(rng.sample(poses, n_val))
+    train, val = [], []
+    for i, t in enumerate(meta):
+        pair = (ds / "images" / f"{i:06d}.png", ds / "wood_masks" / f"{i:06d}.png")
+        if pair[0].exists() and pair[1].exists():
+            (val if t["pose_idx"] in val_poses else train).append(pair)
+    return train, val
+
+
+class WoodSet(torch.utils.data.Dataset):
+    def __init__(self, pairs, size, train):
+        self.pairs, self.size, self.train = pairs, size, train  # size = (w, h)
+
+    def __len__(self):
+        return len(self.pairs)
+
+    def __getitem__(self, i):
+        img = cv2.cvtColor(cv2.imread(str(self.pairs[i][0]), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+        raw = cv2.imread(str(self.pairs[i][1]), cv2.IMREAD_GRAYSCALE)
+        # 255 wood, 0 other mesh, 127 HDRI backdrop (unlabelled: ignored).
+        mask = np.where(raw > 191, 1, np.where(raw < 64, 0, IGNORE)).astype(np.uint8)
+        w, h = self.size
+        if self.train:
+            # Random scale crop (0.5-1 of the frame, aspect kept), flips, and
+            # photometric jitter: the real wrist exposure is unknown yet.
+            s = random.uniform(0.5, 1.0)
+            ch, cw = int(img.shape[0] * s), int(img.shape[1] * s)
+            y, x = random.randint(0, img.shape[0] - ch), random.randint(0, img.shape[1] - cw)
+            img, mask = img[y:y + ch, x:x + cw], mask[y:y + ch, x:x + cw]
+            if random.random() < 0.5:
+                img, mask = img[:, ::-1], mask[:, ::-1]
+            img = img.astype(np.float32)
+            # Exposure: log-uniform gain down to 1/4 (shaded canopy interiors,
+            # as in the Isaac wrist frames), gamma, offset.
+            img = 255.0 * (img / 255.0) ** random.uniform(0.8, 1.6)
+            img = img * math.exp(random.uniform(math.log(0.25), math.log(1.4))) + random.uniform(-15, 15)
+            img = img * np.random.uniform(0.9, 1.1, 3)  # white balance
+            gray = img.mean(2, keepdims=True)
+            img = gray + (img - gray) * random.uniform(0.7, 1.3)  # saturation
+            if random.random() < 0.3:
+                img = cv2.GaussianBlur(img, (0, 0), random.uniform(0.5, 1.5))
+            img = np.clip(img + np.random.normal(0, random.uniform(0, 6), img.shape), 0, 255)
+        img = cv2.resize(np.ascontiguousarray(img).astype(np.float32), (w, h), interpolation=cv2.INTER_AREA)
+        mask = cv2.resize(np.ascontiguousarray(mask), (w, h), interpolation=cv2.INTER_NEAREST)
+        img = (img / 255.0 - MEAN) / STD
+        return torch.from_numpy(img.transpose(2, 0, 1).copy()), torch.from_numpy(mask.astype(np.int64))
+
+
+def loss_fn(logits, target):
+    logits = F.interpolate(logits, size=target.shape[-2:], mode="bilinear", align_corners=False)
+    ce = F.cross_entropy(logits, target, ignore_index=IGNORE)
+    valid = (target != IGNORE).float()
+    p = logits.softmax(1)[:, 1] * valid
+    t = (target == 1).float()
+    dice = 1 - (2 * (p * t).sum() + 1) / (p.sum() + t.sum() + 1)
+    return ce + dice, logits
+
+
+@torch.no_grad()
+def evaluate(model, loader, dev):
+    model.eval()
+    inter = union = tp = fp = fn = 0
+    for img, mask in loader:
+        img, mask = img.to(dev), mask.to(dev)
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev == "cuda"):
+            logits = model(pixel_values=img).logits
+        pred = F.interpolate(logits.float(), size=mask.shape[-2:], mode="bilinear").argmax(1) == 1
+        gt = mask == 1
+        pred &= mask != IGNORE
+        inter += (pred & gt).sum().item()
+        union += (pred | gt).sum().item()
+        tp += (pred & gt).sum().item()
+        fp += (pred & ~gt).sum().item()  # pred is already masked to labelled pixels
+        fn += (~pred & gt).sum().item()
+    model.train()
+    return {"wood_iou": inter / max(union, 1), "precision": tp / max(tp + fp, 1), "recall": tp / max(tp + fn, 1)}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data", nargs="+", required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--base", default=BASE)
+    ap.add_argument("--size", type=int, nargs=2, default=(960, 600), help="input w h (half the 1920x1200 wrist frame)")
+    ap.add_argument("--iters", type=int, default=20000)
+    ap.add_argument("--batch", type=int, default=8)
+    ap.add_argument("--lr", type=float, default=6e-5)
+    ap.add_argument("--val-frac", type=float, default=0.1)
+    ap.add_argument("--eval-every", type=int, default=2000)
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--workers", type=int, default=6)
+    a = ap.parse_args()
+
+    from transformers import SegformerForSemanticSegmentation
+
+    random.seed(a.seed), np.random.seed(a.seed), torch.manual_seed(a.seed)
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    train, val = [], []
+    for ds in a.data:
+        t, v = frames(ds, a.val_frac, a.seed)
+        train += t
+        val += v
+    print(f"{len(train)} train / {len(val)} val frames from {len(a.data)} render(s)")
+    size = tuple(a.size)
+    tl = torch.utils.data.DataLoader(WoodSet(train, size, True), batch_size=a.batch, shuffle=True,
+                                     num_workers=a.workers, drop_last=True, persistent_workers=a.workers > 0)
+    vl = torch.utils.data.DataLoader(WoodSet(val, size, False), batch_size=a.batch, num_workers=a.workers)
+
+    model = SegformerForSemanticSegmentation.from_pretrained(
+        a.base, num_labels=2, id2label={0: "background", 1: "wood"}, label2id={"background": 0, "wood": 1},
+        ignore_mismatched_sizes=True,
+    ).to(dev)
+    opt = torch.optim.AdamW([
+        {"params": model.segformer.parameters(), "lr": a.lr},
+        {"params": model.decode_head.parameters(), "lr": a.lr * 10},
+    ], weight_decay=0.01)
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda i: min(1.0, (i + 1) / 500) * (1 - i / a.iters) ** 1.0)
+
+    a.out.mkdir(parents=True, exist_ok=True)
+    log = open(a.out / "train_log.jsonl", "a")
+    best, it = -1.0, 0
+    while it < a.iters:
+        for img, mask in tl:
+            img, mask = img.to(dev, non_blocking=True), mask.to(dev, non_blocking=True)
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev == "cuda"):
+                logits = model(pixel_values=img).logits
+            loss, _ = loss_fn(logits.float(), mask)
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            sched.step()
+            it += 1
+            if it % 50 == 0:
+                log.write(json.dumps({"iter": it, "loss": loss.item(), "lr": sched.get_last_lr()[0]}) + "\n")
+                log.flush()
+            if it % a.eval_every == 0 or it == a.iters:
+                m = evaluate(model, vl, dev) if val else {"wood_iou": float("nan")}
+                print(f"iter {it}: loss {loss.item():.3f} " + " ".join(f"{k} {v:.3f}" for k, v in m.items()), flush=True)
+                log.write(json.dumps({"iter": it, "val": m}) + "\n")
+                if not val or m["wood_iou"] > best or math.isnan(best):
+                    best = m["wood_iou"]
+                    model.save_pretrained(a.out / "weights")
+                    json.dump({"iter": it, **m}, open(a.out / "metrics.json", "w"), indent=2)
+            if it >= a.iters:
+                break
+
+    (a.out / "wood_segformer.yaml").write_text(f"""# oskar_detection model file: binary wood segmenter for the wrist camera.
+class_label: wood
+architecture: segformer
+weights: weights   # HF save_pretrained dir, relative to this file
+base: {a.base}
+input_size: [{size[0]}, {size[1]}]   # w, h: resize the BGR frame to this (INTER_AREA)
+color: rgb   # convert BGR -> RGB before normalising
+normalize: {{mean: {MEAN.tolist()}, std: {STD.tolist()}}}   # on [0, 1] pixels
+output: softmax over 2 labels at 1/4 input size; take label 1 (wood), resize bilinear to the input frame
+trained_on: {[str(Path(d).resolve()) for d in a.data]}
+val_metrics: metrics.json
+""")
+    print(f"best val wood IoU {best:.3f}; model in {a.out}")
+
+
+if __name__ == "__main__":
+    main()
