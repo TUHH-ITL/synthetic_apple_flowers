@@ -1,14 +1,15 @@
 """Pre-label real frames for wood with SAM 3 text prompts, for correction in CVAT.
 
 Classes (one text prompt or several per class; instances above --thr kept):
-    trunk   "tree trunk"
-    branch  "tree branch"
+    trunk   "tree trunk", "thin trunk", "tree stem"   (the extra prompts catch
+            the slender young trunks in the ZED X frames, which "tree trunk" misses)
+    branch  "tree branch", "twig"
     post    "wooden post", "concrete post"   (support posts: not tree wood)
     wire    "wire"                           (trellis wire; SAM 3 is weak on it)
 
 Per image it writes into OUT_DIR:
     labels/<stem>.png    class index map: 0 none, 1 trunk, 2 branch, 3 post, 4 wire
-                         (overlaps resolved post > trunk > branch > wire)
+                         (overlaps: the higher-scoring instance wins)
     overlay/<stem>.jpg   image | colour overlay, for a quick look
 and one annotations.json (COCO 1.0, polygons) for "Import dataset" in CVAT.
 
@@ -24,12 +25,11 @@ import torch
 from PIL import Image
 
 CLASSES = {  # id: (name, prompts, overlay BGR)
-    1: ("trunk", ["tree trunk"], (0, 160, 255)),
-    2: ("branch", ["tree branch"], (0, 220, 0)),
+    1: ("trunk", ["tree trunk", "thin trunk", "tree stem"], (0, 160, 255)),
+    2: ("branch", ["tree branch", "twig"], (0, 220, 0)),
     3: ("post", ["wooden post", "concrete post"], (255, 0, 255)),
     4: ("wire", ["wire"], (255, 255, 0)),
 }
-PAINT_ORDER = (4, 2, 1, 3)  # later wins
 
 
 def polygons(mask):
@@ -75,17 +75,25 @@ def main():
                     out, threshold=a.thr, mask_threshold=0.5, target_sizes=inputs.get("original_sizes").tolist())[0]
                 for m, s in zip(res["masks"], res["scores"]):
                     per_class[cid].append((m.cpu().numpy().astype(bool), float(s)))
+        # Several prompts per class find the same object: drop an instance that
+        # mostly repeats a higher-scoring one of its class.
+        for cid, inst in per_class.items():
+            kept = []
+            for m, s in sorted(inst, key=lambda t: -t[1]):
+                if all((m & k).sum() < 0.7 * min(m.sum(), k.sum()) for k, _ in kept):
+                    kept.append((m, s))
+            per_class[cid] = kept
         label = np.zeros((h, w), np.uint8)
-        for cid in PAINT_ORDER:
-            for m, s in per_class[cid]:
-                label[m] = cid
-                for poly in polygons(m):
-                    x, y = poly[0::2], poly[1::2]
-                    coco["annotations"].append({
-                        "id": len(coco["annotations"]) + 1, "image_id": img_id, "category_id": cid,
-                        "segmentation": [poly], "area": float(m.sum()), "iscrowd": 0,
-                        "bbox": [min(x), min(y), max(x) - min(x), max(y) - min(y)],
-                        "attributes": {"sam3_score": round(s, 3)}})
+        # Ascending score: where classes overlap, the higher-scoring instance paints last.
+        for cid, m, s in sorted(((c, m, s) for c, v in per_class.items() for m, s in v), key=lambda t: t[2]):
+            label[m] = cid
+            for poly in polygons(m):
+                x, y = poly[0::2], poly[1::2]
+                coco["annotations"].append({
+                    "id": len(coco["annotations"]) + 1, "image_id": img_id, "category_id": cid,
+                    "segmentation": [poly], "area": float(m.sum()), "iscrowd": 0,
+                    "bbox": [min(x), min(y), max(x) - min(x), max(y) - min(y)],
+                    "attributes": {"sam3_score": round(s, 3)}})
         cv2.imwrite(str(a.out / "labels" / f"{path.stem}.png"), label)
         bgr = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
         ov = bgr.copy()
