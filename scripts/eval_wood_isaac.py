@@ -56,21 +56,27 @@ def thick_only(wood, w):
     return wood & grown.astype(bool)
 
 
-def thick_only_m(wood, depth, fx, w_m):
-    """Keep wood pixels within a branch whose half-width is at least w_m metres."""
-    if w_m == 0:
-        return wood
+def width_m(wood, depth, fx):
+    """Per wood pixel: the largest metric half-width of any branch disc covering it.
+
+    Every wood pixel q is the centre of a disc of radius dist(q) px inside the
+    wood; its metric half-width is dist(q) * depth(q) / fx. A pixel takes the
+    largest value among the discs that cover it, so a whole branch cross-section
+    shares its width. Radii are binned geometrically (rounded up) for speed.
+    """
     dist = cv2.distanceTransform(wood.astype(np.uint8), cv2.DIST_L2, 5)
     with np.errstate(invalid="ignore"):
-        core = wood & (dist * depth / fx >= w_m)
-    # Each core pixel stands for a disc of its own pixel radius; grow it back
-    # radius bucket by radius bucket.
-    grown = np.zeros(wood.shape, np.uint8)
-    r = np.where(core, np.ceil(dist), 0).astype(np.int32)
-    for rad in np.unique(r[r > 0]):
-        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1))
-        grown |= cv2.dilate((r == rad).astype(np.uint8), k)
-    return wood & grown.astype(bool)
+        wm = np.where(wood & np.isfinite(depth), dist * depth / fx, 0).astype(np.float32)
+    out = np.zeros_like(wm)
+    edges = np.unique(np.ceil(np.geomspace(1, max(2.0, dist.max() + 1), 24)).astype(int))
+    lo = 0
+    for rad in edges:
+        sel = (dist > lo) & (dist <= rad)
+        lo = rad
+        if sel.any():
+            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1))
+            out = np.maximum(out, cv2.dilate(np.where(sel, wm, 0).astype(np.float32), k))
+    return np.where(wood, out, 0)
 
 
 def stats(pred, gt):
@@ -88,11 +94,17 @@ def main():
     ap.add_argument("model")
     ap.add_argument("frames", type=Path)
     ap.add_argument("--thr", type=float, default=0.5)
-    ap.add_argument("--fx", type=float, default=1060.0,
-                    help="wrist camera focal length in px at the frame size (unverified ZED X default)")
+    ap.add_argument("--fx", type=float, default=741.6,
+                    help="wrist camera focal length in px (Isaac ZED X left, 1920x1200); "
+                         "FRAMES_DIR/camera_info.json overrides it")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
 
+    ci = a.frames / "camera_info.json"
+    if ci.exists():
+        info = json.load(open(ci))
+        k = info.get("K") or info.get("k")
+        a.fx = float(info["fx"]) if "fx" in info else float(k[0])
     seg = WoodSegmenter(a.model)
     c_all = np.zeros(3, np.int64)
     c_thick = {w: np.zeros(3, np.int64) for w in WIDTHS}
@@ -109,8 +121,9 @@ def main():
         if dpath.exists():
             depth = np.load(dpath)["depth"].astype(np.float32)
             pd = pred & np.isfinite(depth)
+            wm = width_m(pd, depth, a.fx)
             for w in WIDTHS_M:
-                c_m[w] += stats(thick_only_m(pd, depth, a.fx, w), gt_thick)
+                c_m[w] += stats(pd & (wm >= w) if w else pd, gt_thick)
             n_depth += 1
     res = {"frames": len(names), "all_wood": summary(c_all),
            "thick_by_half_width_px": {w: summary(c) for w, c in c_thick.items()}}
