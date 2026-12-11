@@ -205,7 +205,7 @@ def main():
         {"params": model.decode_head.parameters(), "lr": a.lr * 10},
     ], weight_decay=0.01)
     sched = torch.optim.lr_scheduler.LambdaLR(
-        opt, lambda i: min(1.0, (i + 1) / 500) * (1 - i / a.iters) ** 1.0)
+        opt, lambda i: min(1.0, (i + 1) / 500) * (1 - i / max(a.iters, 1)) ** 1.0)
 
     a.out.mkdir(parents=True, exist_ok=True)
     if a.iters == 0:  # score the --init model as is (baseline for the real folds)
