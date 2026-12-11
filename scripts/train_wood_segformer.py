@@ -15,6 +15,13 @@ oskar_detection model file: preprocessing the inference side must repeat) and
 metrics.json.
 
     python scripts/train_wood_segformer.py --data DS [DS ...] --out DIR [--iters 20000]
+
+Real frames (build_real_wood_masks.py: images/ + wood_masks/, 255 wood, 0 not
+wood, 128 ignored) can be added with --real, repeated --real-repeat times per
+epoch. With --real-folds K --fold k the real frames are split by source frame
+(the Basler crops of one photo stay together) and fold k is the validation set;
+the checkpoint is then picked on real validation IoU. --init starts from an
+earlier model's weights instead of the ADE20K checkpoint.
 """
 import argparse
 import json
@@ -49,10 +56,29 @@ def frames(ds, val_frac, seed):
     return train, val
 
 
+def real_frames(dirs, folds, fold):
+    """(image, mask) pairs of hand-labelled real frames; split into folds by source frame."""
+    pairs = []
+    for d in dirs:
+        d = Path(d)
+        for m in sorted((d / "wood_masks").glob("*.png")):
+            img = next((d / "images").glob(m.stem + ".*"), None)
+            if img is not None:
+                pairs.append((img, m))
+    if folds <= 1:
+        return pairs, []
+    # basler_<frame>_<k>_y.._x..: crops of one photo share <frame>.
+    groups = sorted({p[0].stem.split("_")[1] for p in pairs})
+    val_groups = {g for i, g in enumerate(groups) if i % folds == fold}
+    return ([p for p in pairs if p[0].stem.split("_")[1] not in val_groups],
+            [p for p in pairs if p[0].stem.split("_")[1] in val_groups])
+
+
 class WoodSet(torch.utils.data.Dataset):
-    def __init__(self, pairs, size, train, backdrop=IGNORE):
+    def __init__(self, pairs, size, train, backdrop=IGNORE, real=False):
         self.pairs, self.size, self.train = pairs, size, train  # size = (w, h)
-        self.backdrop = backdrop
+        # Middle mask value: HDRI backdrop in renders, "ignore" in real labels.
+        self.backdrop = IGNORE if real else backdrop
 
     def __len__(self):
         return len(self.pairs)
@@ -67,8 +93,11 @@ class WoodSet(torch.utils.data.Dataset):
         if self.train:
             # Random scale crop (0.5-1 of the frame, aspect kept), flips, and
             # photometric jitter: the real wrist exposure is unknown yet.
+            # Crops take the input aspect, so square real crops are not squashed.
             s = random.uniform(0.5, 1.0)
-            ch, cw = int(img.shape[0] * s), int(img.shape[1] * s)
+            H, W = img.shape[:2]
+            ch = int(min(H, W * h / w) * s)
+            cw = int(ch * w / h)
             y, x = random.randint(0, img.shape[0] - ch), random.randint(0, img.shape[1] - cw)
             img, mask = img[y:y + ch, x:x + cw], mask[y:y + ch, x:x + cw]
             if random.random() < 0.5:
@@ -133,6 +162,12 @@ def main():
     ap.add_argument("--eval-every", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--real", nargs="*", default=[], help="build_real_wood_masks.py output dirs")
+    ap.add_argument("--real-repeat", type=int, default=20)
+    ap.add_argument("--real-folds", type=int, default=1)
+    ap.add_argument("--fold", type=int, default=0)
+    ap.add_argument("--real-val-size", type=int, nargs=2, default=(768, 768))
+    ap.add_argument("--init", help="weights dir of an earlier model to fine-tune")
     ap.add_argument("--backdrop", choices=("ignore", "background"), default="ignore",
                     help="HDRI backdrop pixels: left out of the loss, or trained as not-wood. Ignoring "
                          "them left sky, sun and ground predicted as wood on the lit Isaac frames.")
@@ -147,15 +182,22 @@ def main():
         t, v = frames(ds, a.val_frac, a.seed)
         train += t
         val += v
-    print(f"{len(train)} train / {len(val)} val frames from {len(a.data)} render(s)")
+    rtrain, rval = real_frames(a.real, a.real_folds, a.fold)
+    print(f"{len(train)} train / {len(val)} val frames from {len(a.data)} render(s); "
+          f"real {len(rtrain)} train (x{a.real_repeat}) / {len(rval)} val")
     size = tuple(a.size)
     backdrop = IGNORE if a.backdrop == "ignore" else 0
-    tl = torch.utils.data.DataLoader(WoodSet(train, size, True, backdrop), batch_size=a.batch, shuffle=True,
+    tset = WoodSet(train, size, True, backdrop)
+    if rtrain:
+        tset = torch.utils.data.ConcatDataset([tset] + [WoodSet(rtrain, size, True, real=True)] * a.real_repeat)
+    tl = torch.utils.data.DataLoader(tset, batch_size=a.batch, shuffle=True,
                                      num_workers=a.workers, drop_last=True, persistent_workers=a.workers > 0)
     vl = torch.utils.data.DataLoader(WoodSet(val, size, False, backdrop), batch_size=a.batch, num_workers=a.workers)
+    rvl = torch.utils.data.DataLoader(WoodSet(rval, tuple(a.real_val_size), False, real=True), batch_size=2,
+                                      num_workers=2) if rval else None
 
     model = SegformerForSemanticSegmentation.from_pretrained(
-        a.base, num_labels=2, id2label={0: "background", 1: "wood"}, label2id={"background": 0, "wood": 1},
+        a.init or a.base, num_labels=2, id2label={0: "background", 1: "wood"}, label2id={"background": 0, "wood": 1},
         ignore_mismatched_sizes=True,
     ).to(dev)
     opt = torch.optim.AdamW([
@@ -166,6 +208,12 @@ def main():
         opt, lambda i: min(1.0, (i + 1) / 500) * (1 - i / a.iters) ** 1.0)
 
     a.out.mkdir(parents=True, exist_ok=True)
+    if a.iters == 0:  # score the --init model as is (baseline for the real folds)
+        m = {f"real_{k}": v for k, v in evaluate(model, rvl, dev).items()} if rvl else {}
+        m.update(evaluate(model, vl, dev) if val else {})
+        json.dump({"iter": 0, **m}, open(a.out / "metrics.json", "w"), indent=2)
+        print("iter 0:", m)
+        return
     log = open(a.out / "train_log.jsonl", "a")
     best, it = -1.0, 0
     while it < a.iters:
@@ -185,10 +233,13 @@ def main():
                 log.flush()
             if it % a.eval_every == 0 or it == a.iters:
                 m = evaluate(model, vl, dev) if val else {"wood_iou": float("nan")}
+                if rvl:
+                    m.update({f"real_{k}": v for k, v in evaluate(model, rvl, dev).items()})
+                key = "real_wood_iou" if rvl else "wood_iou"
                 print(f"iter {it}: loss {loss.item():.3f} " + " ".join(f"{k} {v:.3f}" for k, v in m.items()), flush=True)
                 log.write(json.dumps({"iter": it, "val": m}) + "\n")
-                if not val or m["wood_iou"] > best or math.isnan(best):
-                    best = m["wood_iou"]
+                if not (val or rvl) or m[key] > best or math.isnan(best):
+                    best = m[key]
                     model.save_pretrained(a.out / "weights")
                     json.dump({"iter": it, **m}, open(a.out / "metrics.json", "w"), indent=2)
             if it >= a.iters:
@@ -205,6 +256,8 @@ normalize: {{mean: {MEAN.tolist()}, std: {STD.tolist()}}}   # on [0, 1] pixels
 output: softmax over 2 labels at 1/4 input size; take label 1 (wood), resize bilinear to the input frame
 backdrop: {a.backdrop}   # HDRI backdrop pixels in training
 trained_on: {[str(Path(d).resolve()) for d in a.data]}
+real_frames: {[str(Path(d).resolve()) for d in a.real]}   # x{a.real_repeat}, folds {a.real_folds}, val fold {a.fold}
+init: {a.init}
 val_metrics: metrics.json
 """)
     print(f"best val wood IoU {best:.3f}; model in {a.out}")
