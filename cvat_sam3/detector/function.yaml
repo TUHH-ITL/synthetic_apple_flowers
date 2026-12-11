@@ -12,6 +12,7 @@ metadata:
         { "id": 4, "name": "wire", "type": "mask" }
       ]
 spec:
+  description: SAM 3 text prompts for trunk, branch, post, wire on the workstation GPU
   runtime: "python:3.11"
   handler: main:handler
   eventTimeout: 300s

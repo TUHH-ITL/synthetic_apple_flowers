@@ -10,6 +10,7 @@ metadata:
     min_neg_points: 0
     help_message: Left click adds a positive point, right click a negative one. Runs SAM 3 on the workstation GPU.
 spec:
+  description: SAM 3 point clicks on the workstation GPU
   runtime: "python:3.11"
   handler: main:handler
   eventTimeout: 300s
