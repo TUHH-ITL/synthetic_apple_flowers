@@ -75,6 +75,10 @@ def main():
         "cut": lambda i: [R / f"cut/fold{k}/test_real_test_interior/test_metrics.json" for k in range(3)],
         "joint": lambda i: [], "jointbal": lambda i: [],
     }
+    for v in ("mix", "mix4", "scenedr", "treedr", "scenedr_tinted", "treedr_tinted"):
+        zs[v] = lambda i, v=v: [R / f"{v}/test_fold{k}_real_test_interior/test_metrics.json" for k in range(3)]
+    for v in ("realtex", "realbg", "realbg_tinted"):
+        zs[v] = lambda i, v=v: [R / f"{v}/fold{k}/test_real_test_interior/test_metrics.json" for k in range(3)]
     out = [f"# Vacation queue results", "",
            f"Updated {datetime.now():%Y-%m-%d %H:%M}. Segm AP on each fold's real_test_interior, mean over the "
            "3 time-block folds (and over seeds where a run was repeated), ± sample sd. '0 frames' is the synthetic "
