@@ -1,0 +1,40 @@
+metadata:
+  name: sam3-wood-detector
+  namespace: cvat
+  annotations:
+    name: SAM 3 wood text prompts (GPU)
+    type: detector
+    spec: |
+      [
+        { "id": 1, "name": "trunk", "type": "mask" },
+        { "id": 2, "name": "branch", "type": "mask" },
+        { "id": 3, "name": "post", "type": "mask" },
+        { "id": 4, "name": "wire", "type": "mask" }
+      ]
+spec:
+  runtime: "python:3.11"
+  handler: main:handler
+  eventTimeout: 300s
+  build:
+    baseImage: python:3.11-slim
+  triggers:
+    myHttpTrigger:
+      numWorkers: 1
+      kind: http
+      workerAvailabilityTimeoutMilliseconds: 10000
+      attributes:
+        maxRequestBodySize: 33554432
+  volumes:
+    - volume:
+        name: sam3sock
+        hostPath:
+          path: /home/workstation/cvat_sam3/sock
+      volumeMount:
+        name: sam3sock
+        mountPath: /sock
+  platform:
+    attributes:
+      restartPolicy:
+        name: always
+        maximumRetryCount: 3
+      mountMode: volume

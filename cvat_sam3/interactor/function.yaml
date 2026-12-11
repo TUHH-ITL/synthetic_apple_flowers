@@ -1,0 +1,38 @@
+metadata:
+  name: sam3-interactor
+  namespace: cvat
+  annotations:
+    name: SAM 3 (GPU)
+    version: 2
+    type: interactor
+    spec:
+    min_pos_points: 1
+    min_neg_points: 0
+    help_message: Left click adds a positive point, right click a negative one. Runs SAM 3 on the workstation GPU.
+spec:
+  runtime: "python:3.11"
+  handler: main:handler
+  eventTimeout: 300s
+  build:
+    baseImage: python:3.11-slim
+  triggers:
+    myHttpTrigger:
+      numWorkers: 1
+      kind: http
+      workerAvailabilityTimeoutMilliseconds: 10000
+      attributes:
+        maxRequestBodySize: 33554432
+  volumes:
+    - volume:
+        name: sam3sock
+        hostPath:
+          path: /home/workstation/cvat_sam3/sock
+      volumeMount:
+        name: sam3sock
+        mountPath: /sock
+  platform:
+    attributes:
+      restartPolicy:
+        name: always
+        maximumRetryCount: 3
+      mountMode: volume
