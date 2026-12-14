@@ -117,7 +117,9 @@ def main():
                  "fair4_A_procedural": "fair4_basler_A_procedural", "fair4_A_artist": "fair4_basler_A_artist",
                  "fair4_B_procedural": "fair4_basler_B_procedural", "fair4_B_artist": "fair4_basler_B_artist",
                  "fair_procedural_recnone": "fair_basler_procedural_recnone",
-                 "fair_procedural_recoccluding": "fair_basler_procedural_recoccluding"}
+                 "fair_procedural_recoccluding": "fair_basler_procedural_recoccluding",
+                 "fair_artist_recnone": "fair_basler_artist_recnone",
+                 "fair_artist_recoccluding": "fair_basler_artist_recoccluding"}
     for arm, orig in originals.items():
         old = [segm(R / orig / "test_on_real_interior/test_metrics.json")]
         old += [segm(R / f"seeds/{arm}_s{s}/test_basler_interior/test_metrics.json") for s in (43, 44)]

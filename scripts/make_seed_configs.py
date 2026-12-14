@@ -15,7 +15,8 @@ SRC = ROOT / "experiments/configs/scenario_ab"
 CONFIGS = ROOT / "experiments/configs/seeds"
 RESULTS = ROOT / "results/seeds"
 ARMS = ["fair_procedural", "fair_artist", "fair4_A_procedural", "fair4_A_artist", "fair4_B_procedural",
-        "fair4_B_artist", "fair_procedural_recnone", "fair_procedural_recoccluding"]
+        "fair4_B_artist", "fair_procedural_recnone", "fair_procedural_recoccluding",
+        "fair_artist_recnone", "fair_artist_recoccluding"]
 SEEDS = [43, 44]
 TESTS = {"basler_interior": (ROOT / "data/processed/basler_batch", "real", "real_test_interior")}
 TESTS.update({f"kfold{k}_interior": (ROOT / f"data/processed/basler_kfold/fold{k}", f"kfold{k}", "real_test_interior")
