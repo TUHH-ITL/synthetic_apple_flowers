@@ -1,0 +1,2 @@
+trellis_v0_closeup.jpg: first trellis test (scripts/add_trellis.py) on a 2x2 Sapling orchard: rough_wood posts at median tree height, 4 mm dark wires at 1.60/1.90 m with sag. Cycles CPU, test lighting.
+trellis_v1_scan_trees.jpg: posts and wires on the AppleQSM scan-tree orchard (tree A/B scan arm): uniform rough_wood scale (0.30-0.40 m tile), lower wire galvanised, upper wire dark; test lighting.

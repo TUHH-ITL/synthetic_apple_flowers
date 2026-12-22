@@ -22,6 +22,14 @@ epoch. With --real-folds K --fold k the real frames are split by source frame
 (the Basler crops of one photo stay together) and fold k is the validation set;
 the checkpoint is then picked on real validation IoU. --init starts from an
 earlier model's weights instead of the ADE20K checkpoint.
+
+--classes obstacle trains the 4-class obstacle segmenter (0 background, 1 wood,
+2 post, 3 wire): renders from generate_dataset.py --obstacle-masks
+(obstacle_masks/, 255 = HDRI backdrop) and real frames from
+build_real_wood_masks.py --classes obstacle (labels/, 255 = ignore). --real-val
+DIR [DIR ...] gives a fixed real test set instead of folds. Dice covers the
+three obstacle classes; metrics are per-class IoU, mIoU over them and wire
+recall; the checkpoint is picked on real mIoU.
 """
 import argparse
 import json
@@ -38,6 +46,8 @@ BASE = "nvidia/segformer-b2-finetuned-ade-512-512"
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)  # ImageNet, RGB
 STD = np.array([0.229, 0.224, 0.225], np.float32)
 IGNORE = 255
+CLASSES = {"wood": ["background", "wood"], "obstacle": ["background", "wood", "post", "wire"]}
+MODE = "wood"  # set from --classes in main()
 
 
 def frames(ds, val_frac, seed):
@@ -50,7 +60,8 @@ def frames(ds, val_frac, seed):
     val_poses = set(rng.sample(poses, n_val))
     train, val = [], []
     for i, t in enumerate(meta):
-        pair = (ds / "images" / f"{i:06d}.png", ds / "wood_masks" / f"{i:06d}.png")
+        pair = (ds / "images" / f"{i:06d}.png",
+                ds / ("obstacle_masks" if MODE == "obstacle" else "wood_masks") / f"{i:06d}.png")
         if pair[0].exists() and pair[1].exists():
             (val if t["pose_idx"] in val_poses else train).append(pair)
     return train, val
@@ -61,7 +72,7 @@ def real_frames(dirs, folds, fold):
     pairs = []
     for d in dirs:
         d = Path(d)
-        for m in sorted((d / "wood_masks").glob("*.png")):
+        for m in sorted((d / ("labels" if MODE == "obstacle" else "wood_masks")).glob("*.png")):
             img = next((d / "images").glob(m.stem + ".*"), None)
             if img is not None:
                 pairs.append((img, m))
@@ -88,7 +99,10 @@ class WoodSet(torch.utils.data.Dataset):
         raw = cv2.imread(str(self.pairs[i][1]), cv2.IMREAD_GRAYSCALE)
         # 255 wood, 0 other mesh, 127 HDRI backdrop (ignored, or not-wood with
         # --backdrop background).
-        mask = np.where(raw > 191, 1, np.where(raw < 64, 0, self.backdrop)).astype(np.uint8)
+        if MODE == "obstacle":  # 0-3 classes, 255 backdrop (render) or ignore (real)
+            mask = np.where(raw == 255, self.backdrop, raw).astype(np.uint8)
+        else:
+            mask = np.where(raw > 191, 1, np.where(raw < 64, 0, self.backdrop)).astype(np.uint8)
         w, h = self.size
         if self.train:
             # Random scale crop (0.5-1 of the frame, aspect kept), flips, and
@@ -123,15 +137,21 @@ def loss_fn(logits, target):
     logits = F.interpolate(logits, size=target.shape[-2:], mode="bilinear", align_corners=False)
     ce = F.cross_entropy(logits, target, ignore_index=IGNORE)
     valid = (target != IGNORE).float()
-    p = logits.softmax(1)[:, 1] * valid
-    t = (target == 1).float()
-    dice = 1 - (2 * (p * t).sum() + 1) / (p.sum() + t.sum() + 1)
-    return ce + dice, logits
+    prob = logits.softmax(1)
+    dice = 0.0
+    fg = range(1, logits.shape[1])
+    for c in fg:
+        p = prob[:, c] * valid
+        t = (target == c).float()
+        dice = dice + 1 - (2 * (p * t).sum() + 1) / (p.sum() + t.sum() + 1)
+    return ce + dice / len(fg), logits
 
 
 @torch.no_grad()
 def evaluate(model, loader, dev):
     model.eval()
+    if MODE == "obstacle":
+        return evaluate_multi(model, loader, dev)
     inter = union = tp = fp = fn = 0
     for img, mask in loader:
         img, mask = img.to(dev), mask.to(dev)
@@ -147,6 +167,30 @@ def evaluate(model, loader, dev):
         fn += (~pred & gt).sum().item()
     model.train()
     return {"wood_iou": inter / max(union, 1), "precision": tp / max(tp + fp, 1), "recall": tp / max(tp + fn, 1)}
+
+
+def evaluate_multi(model, loader, dev):
+    names = CLASSES[MODE]
+    n = len(names)
+    conf = torch.zeros(n, n, dtype=torch.int64, device=dev)  # gt x pred
+    for img, mask in loader:
+        img, mask = img.to(dev), mask.to(dev)
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev == "cuda"):
+            logits = model(pixel_values=img).logits
+        pred = F.interpolate(logits.float(), size=mask.shape[-2:], mode="bilinear").argmax(1)
+        v = mask != IGNORE
+        conf += torch.bincount(mask[v] * n + pred[v], minlength=n * n).view(n, n)
+    model.train()
+    conf = conf.double()
+    tp = conf.diag()
+    iou = tp / (conf.sum(0) + conf.sum(1) - tp).clamp(min=1)
+    m = {f"{names[c]}_iou": iou[c].item() for c in range(1, n)}
+    m["miou"] = sum(m.values()) / (n - 1)
+    rec = tp / conf.sum(1).clamp(min=1)
+    prec = tp / conf.sum(0).clamp(min=1)
+    for c in range(1, n):
+        m[f"{names[c]}_recall"], m[f"{names[c]}_precision"] = rec[c].item(), prec[c].item()
+    return m
 
 
 def main():
@@ -168,12 +212,21 @@ def main():
     ap.add_argument("--fold", type=int, default=0)
     ap.add_argument("--real-val-size", type=int, nargs=2, default=(768, 768))
     ap.add_argument("--init", help="weights dir of an earlier model to fine-tune")
+    ap.add_argument("--classes", choices=sorted(CLASSES), default="wood")
+    ap.add_argument("--real-val", nargs="*", default=[], help="fixed real test dirs (instead of --real-folds)")
+    ap.add_argument("--max-hours", type=float, default=0, help="stop training after this long (0 = no cap)")
     ap.add_argument("--backdrop", choices=("ignore", "background"), default="ignore",
                     help="HDRI backdrop pixels: left out of the loss, or trained as not-wood. Ignoring "
                          "them left sky, sun and ground predicted as wood on the lit Isaac frames.")
     a = ap.parse_args()
 
     from transformers import SegformerForSemanticSegmentation
+
+    global MODE
+    MODE = a.classes
+    names = CLASSES[MODE]
+    import time
+    t_start = time.time()
 
     random.seed(a.seed), np.random.seed(a.seed), torch.manual_seed(a.seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -183,6 +236,8 @@ def main():
         train += t
         val += v
     rtrain, rval = real_frames(a.real, a.real_folds, a.fold)
+    if a.real_val:
+        rval = real_frames(a.real_val, 1, 0)[0]
     print(f"{len(train)} train / {len(val)} val frames from {len(a.data)} render(s); "
           f"real {len(rtrain)} train (x{a.real_repeat}) / {len(rval)} val")
     size = tuple(a.size)
@@ -197,7 +252,8 @@ def main():
                                       num_workers=2) if rval else None
 
     model = SegformerForSemanticSegmentation.from_pretrained(
-        a.init or a.base, num_labels=2, id2label={0: "background", 1: "wood"}, label2id={"background": 0, "wood": 1},
+        a.init or a.base, num_labels=len(names), id2label=dict(enumerate(names)),
+        label2id={k: i for i, k in enumerate(names)},
         ignore_mismatched_sizes=True,
     ).to(dev)
     opt = torch.optim.AdamW([
@@ -228,14 +284,16 @@ def main():
             opt.step()
             sched.step()
             it += 1
+            if a.max_hours and time.time() - t_start > a.max_hours * 3600:
+                a.iters = it  # time cap: evaluate, save and stop at this iteration
             if it % 50 == 0:
                 log.write(json.dumps({"iter": it, "loss": loss.item(), "lr": sched.get_last_lr()[0]}) + "\n")
                 log.flush()
             if it % a.eval_every == 0 or it == a.iters:
-                m = evaluate(model, vl, dev) if val else {"wood_iou": float("nan")}
+                m = evaluate(model, vl, dev) if val else {}
                 if rvl:
                     m.update({f"real_{k}": v for k, v in evaluate(model, rvl, dev).items()})
-                key = "real_wood_iou" if rvl else "wood_iou"
+                key = ("real_" if rvl else "") + ("miou" if MODE == "obstacle" else "wood_iou")
                 print(f"iter {it}: loss {loss.item():.3f} " + " ".join(f"{k} {v:.3f}" for k, v in m.items()), flush=True)
                 log.write(json.dumps({"iter": it, "val": m}) + "\n")
                 if not (val or rvl) or m[key] > best or math.isnan(best):
@@ -245,22 +303,27 @@ def main():
             if it >= a.iters:
                 break
 
-    (a.out / "wood_segformer.yaml").write_text(f"""# oskar_detection model file: binary wood segmenter for the wrist camera.
-class_label: wood
+    yaml_name = "obstacle_segformer.yaml" if MODE == "obstacle" else "wood_segformer.yaml"
+    output = ("logits over 4 labels (0 background, 1 wood, 2 post, 3 wire) at 1/4 input size; "
+              "resize bilinear to the input frame, argmax" if MODE == "obstacle" else
+              "softmax over 2 labels at 1/4 input size; take label 1 (wood), resize bilinear to the input frame")
+    (a.out / yaml_name).write_text(f"""# oskar_detection model file: {MODE} segmenter for the wrist camera.
+class_label: {MODE}
 architecture: segformer
 weights: weights   # HF save_pretrained dir, relative to this file
 base: {a.base}
 input_size: [{size[0]}, {size[1]}]   # w, h: resize the BGR frame to this (INTER_AREA)
 color: rgb   # convert BGR -> RGB before normalising
 normalize: {{mean: {MEAN.tolist()}, std: {STD.tolist()}}}   # on [0, 1] pixels
-output: softmax over 2 labels at 1/4 input size; take label 1 (wood), resize bilinear to the input frame
+output: {output}
 backdrop: {a.backdrop}   # HDRI backdrop pixels in training
 trained_on: {[str(Path(d).resolve()) for d in a.data]}
-real_frames: {[str(Path(d).resolve()) for d in a.real]}   # x{a.real_repeat}, folds {a.real_folds}, val fold {a.fold}
+real_frames: {[str(Path(d).resolve()) for d in a.real]}
+real_test: {[str(Path(d).resolve()) for d in a.real_val]}   # x{a.real_repeat}, folds {a.real_folds}, val fold {a.fold}
 init: {a.init}
 val_metrics: metrics.json
 """)
-    print(f"best val wood IoU {best:.3f}; model in {a.out}")
+    print(f"best val {key} {best:.3f}; model in {a.out}")
 
 
 if __name__ == "__main__":

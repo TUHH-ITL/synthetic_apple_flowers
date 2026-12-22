@@ -13,7 +13,10 @@ the segmentation masks agree with the RGB without any alpha. Its shape -- fold
 about the midrib, rolled margins, droop, crinkle -- is drawn per leaf, and its
 pose is tried against the cluster's flowers and the leaves already placed:
 a pose whose mesh intersects them is redrawn, smaller and flatter with every
-retry, and a leaf that finds no free pose is left out.
+retry, and a leaf that finds no free pose is left out. Leaves are also kept
+out of the wood (trunk, branches, twigs): past its stalk end (--stalk-clear of
+the leaf's length, where it is meant to touch the spur) a leaf may not cut
+through any tree mesh. --no-wood-collision turns that off.
 
     blender -b results/ai_textures/tree/tree_ai.blend \\
         --python scripts/add_leaf_rosettes.py -- --out results/ai_textures/tree/tree_ai_leaves.blend
@@ -162,13 +165,28 @@ def world_tree(objects, depsgraph):
     return BVHTree.FromPolygons(verts, polys) if polys else None
 
 
-def leaf_tree(obj):
+def leaf_tree(obj, min_y=None):
     """BVH of a freshly made leaf. It has no modifiers or shape keys, so its
     world vertices are its mesh vertices times the matrix: no depsgraph update,
-    which on a full orchard costs seconds per call."""
+    which on a full orchard costs seconds per call. With min_y, only the faces
+    whose vertices all lie beyond min_y along the leaf (local +Y, mm from the
+    stalk end): the blade without the stalk that touches the wood."""
     mw = obj.matrix_world
-    verts = [mw @ v.co for v in obj.data.vertices]
-    return BVHTree.FromPolygons(verts, [p.vertices[:] for p in obj.data.polygons])
+    co = obj.data.vertices
+    verts = [mw @ v.co for v in co]
+    polys = [p.vertices[:] for p in obj.data.polygons]
+    if min_y is not None:
+        polys = [p for p in polys if min(co[i].co.y for i in p) >= min_y]
+        if not polys:
+            return None
+    return BVHTree.FromPolygons(verts, polys)
+
+
+def hits_wood(obj, wood, length, clear):
+    if wood is None:
+        return False
+    blade = leaf_tree(obj, clear * length)
+    return blade is not None and bool(blade.overlap(wood))
 
 
 def card_anchors(cards):
@@ -272,6 +290,10 @@ def main(argv):
                     help=".npy of (x, y, z, dx, dy, dz) tuft anchors in world mm, used as they are "
                          "(e.g. from scripts/appleqsm/populate_tree.py) on top of any Sapling cards")
     ap.add_argument("--tuft-length", type=float, nargs=2, default=(22.0, 40.0), help="mm")
+    ap.add_argument("--no-wood-collision", action="store_true",
+                    help="let leaves cut through branches (the behaviour before 2026-12-22)")
+    ap.add_argument("--stalk-clear", type=float, default=0.2,
+                    help="share of the leaf length from the stalk end left out of the wood test")
     a = ap.parse_args(argv)
 
     rng = random.Random(a.seed)
@@ -289,6 +311,12 @@ def main(argv):
 
     groups = cluster_flowers()
     depsgraph = bpy.context.evaluated_depsgraph_get()
+    wood = None
+    if not a.no_wood_collision:
+        wood_objs = [o for o in bpy.data.objects if o.type == "MESH" and o.name.startswith("AppleTree")]
+        wood = world_tree(wood_objs, depsgraph)
+        print(f"wood collision against {len(wood_objs)} tree mesh(es)")
+    wood_hits = 0
     placed_total, dropped_total = 0, 0
     for n_done, ((tree, idx), flowers) in enumerate(sorted(groups.items())):
         if n_done % 10 == 0:
@@ -330,6 +358,9 @@ def main(argv):
                     x, z = -x, -z
                 obj.matrix_world = Matrix.Translation(spur + d * 3.0) @ Matrix((x, d, z)).transposed().to_4x4()
                 mine = leaf_tree(obj)
+                if hits_wood(obj, wood, length, a.stalk_clear):
+                    wood_hits += 1
+                    continue
                 if not ((obstacles and mine.overlap(obstacles)) or any(mine.overlap(p) for p in placed)):
                     placed.append(mine)
                     ok = True
@@ -398,6 +429,9 @@ def main(argv):
                     x, z = -x, -z
                 obj.matrix_world = Matrix.Translation(base + d * 2.0) @ Matrix((x, d, z)).transposed().to_4x4()
                 mine = leaf_tree(obj)
+                if hits_wood(obj, wood, length, a.stalk_clear):
+                    wood_hits += 1
+                    continue
                 if not ((flowers_all and mine.overlap(flowers_all)) or any(mine.overlap(p) for p in placed[-8:])):
                     placed.append(mine)
                     ok = True
@@ -414,6 +448,7 @@ def main(argv):
                 bpy.data.meshes.remove(mesh)
                 tuft_dropped += 1
     print(f"branch tufts: {len(tufts)} tufts, {tuft_leaves} leaves placed, {tuft_dropped} dropped")
+    print(f"leaf poses redrawn for cutting the wood: {wood_hits}")
     bpy.ops.wm.save_as_mainfile(filepath=str(Path(a.out).resolve()))
 
 
