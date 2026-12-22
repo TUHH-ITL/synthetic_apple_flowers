@@ -100,7 +100,7 @@ def place(variant, name, parent, loc, rot, scale, coll):
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--stage-mm", type=float, default=10.0, help="median side-fruitlet diameter (mm)")
+    ap.add_argument("--stage-mm", default="10", help="median side-fruitlet diameter (mm); 'a,b' draws one per tree")
     ap.add_argument("--keep", default="4,6", help="fruitlets left per cluster after drop (min,max)")
     ap.add_argument("--droop-deg", type=float, default=70.0, help="droop at 25 mm (less on smaller ones)")
     ap.add_argument("--fraction", type=float, default=1.0, help="share of clusters converted")
@@ -108,6 +108,8 @@ def main(argv):
     a = ap.parse_args(argv)
     rng = random.Random(a.seed)
     kmin, kmax = (int(x) for x in a.keep.split(","))
+    lo, hi = (float(x) for x in (a.stage_mm + "," + a.stage_mm).split(",")[:2])
+    tree_stage = {}
 
     variants = load_library(LIB)
     stages = sorted(variants)
@@ -119,6 +121,7 @@ def main(argv):
         if rng.random() > a.fraction:
             continue
         tree = bpy.data.objects[tree_name]
+        stage_mm = tree_stage.setdefault(tree_name, rng.uniform(lo, hi))
         poses = [(o.matrix_world.decompose(), king) for o, king in members]
         n_fl += len(members)
         for o, _ in members:
@@ -130,7 +133,7 @@ def main(argv):
         keep_king = bool(kings) and rng.random() < 0.95
         chosen = (kings[:1] if keep_king else []) + sides[: n - (1 if keep_king else 0)]
         for (loc, rot, sc), king in chosen:
-            d = a.stage_mm * (rng.uniform(1.1, 1.3) if king else rng.uniform(0.75, 1.25))
+            d = stage_mm * (rng.uniform(1.1, 1.3) if king else rng.uniform(0.75, 1.25))
             if not king and rng.random() < 0.12:
                 d *= rng.uniform(0.45, 0.65)  # straggler about to drop
             d = max(d, 3.0)
@@ -146,7 +149,8 @@ def main(argv):
             root["is_king"] = int(king)
             n_fr += 1
         n_cl += 1
-    print(f"fruitlets: {n_cl} clusters, {n_fl} flowers -> {n_fr} fruitlets (stage {a.stage_mm} mm)")
+    print(f"fruitlets: {n_cl} clusters, {n_fl} flowers -> {n_fr} fruitlets; stage per tree (mm): "
+          + ", ".join(f"{k} {v:.1f}" for k, v in sorted(tree_stage.items())))
     a.out.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(a.out.resolve()), compress=False)
 
