@@ -213,17 +213,21 @@ WOOD_LABELS = {"tree_trunk": ["wood", "wood_trunk"], "tree_branches_thick": ["wo
 def image_material(mats, bmat):
     """UsdPreviewSurface from a Blender material's image textures (AI atlases:
     UVs already in atlas space). Petals keep their pink-level tint."""
-    files = {}
+    by_dir = defaultdict(dict)
     for n in bmat.node_tree.nodes if bmat and bmat.use_nodes else []:
         if n.type == "TEX_IMAGE" and n.image is not None:
             f = Path(bpy.path.abspath(n.image.filepath)).resolve()
             key = f.stem.lower().replace("rough_wood", "")  # Poly Haven names start with the asset
             if "base" in key or "diff" in key:
-                files["diffuse"] = f
+                by_dir[f.parent]["diffuse"] = f
             elif "normal" in key or "nor_" in key:
-                files["normal"] = f
+                by_dir[f.parent]["normal"] = f
             elif "rough" in key:
-                files["roughness"] = f
+                by_dir[f.parent]["roughness"] = f
+    # A material mixing two sheets (fruitlet skin + calyx top view) keeps the
+    # skin sheet, which covers nearly all of the body.
+    dirs = sorted(by_dir, key=lambda d: ("skin" not in d.name, "diffuse" not in by_dir[d], d.name))
+    files = by_dir[dirs[0]] if dirs else {}
     if "diffuse" not in files:
         return None
     name = bmat.name.split(".")[0]
@@ -416,6 +420,10 @@ def petal_uv(uv, name):
 
 # ---------------------------------------------------------------- export
 
+# placed flowers (generate_orchard.py) and fruitlets (add_fruitlets.py)
+PLACED = ("Flower_C", "Fruitlet_C")
+
+
 def flower_prim_names(flowers):
     """Flower_C00_S, Flower_C00_S.001, ... -> Flower_C00_S_0, Flower_C00_S_1, ..."""
     n = defaultdict(int)
@@ -453,7 +461,7 @@ def prepare(trees, args):
         for f in t.children:
             if f.name.startswith("Leaf_") and f.type == "MESH":
                 decimate(f, target=args.leaf_tris)
-            if f.name.startswith("Flower_C"):
+            if f.name.startswith(PLACED):
                 for g in f.children_recursive:
                     if g.type == "MESH":
                         decimate(g, target=flower_kind(g, args)[1])
@@ -511,7 +519,7 @@ def export_tree(tree, bark_parts, out, args):
         count["leaves"] += tris(larr)
 
     part_mats = {}
-    flowers = [c for c in tree.children if c.name.startswith("Flower_C")]
+    flowers = [c for c in tree.children if c.name.startswith(PLACED)]
     names = flower_prim_names(flowers)
     fl_tris = 0
     for f in flowers:
@@ -552,7 +560,7 @@ def export_tree(tree, bark_parts, out, args):
         fpath = f"/{name}/{names[f]}"
         fx = UsdGeom.Xform.Define(stage, fpath)
         fx.AddTransformOp().Set(gf(xf))
-        semantic(fx.GetPrim(), "flower")
+        semantic(fx.GetPrim(), "fruitlet" if f.name.startswith("Fruitlet_C") else "flower")
         order = [("petals", petal_mat), *((k, part_mats.get(k)) for k in ("green", "stamens", "pistil"))]
         order += [(k, part_mats.get(k.split(":", 1)[1])) for k in sorted(groups) if ":" in k]
         used = defaultdict(int)
@@ -567,7 +575,8 @@ def export_tree(tree, bark_parts, out, args):
             write_mesh(stage, f"{fpath}/{prim}", arr, mat)
             fl_tris += tris(arr)
     count["flowers"] = fl_tris
-    count["n_flowers"] = len(flowers)
+    count["n_flowers"] = sum(f.name.startswith("Flower_C") for f in flowers)
+    count["n_fruitlets"] = sum(f.name.startswith("Fruitlet_C") for f in flowers)
     stage.GetRootLayer().Save()
     return count
 
@@ -747,7 +756,7 @@ def write_docs(out, placements, heights, trellis, args):
         "metersPerUnit": 1.0, "upAxis": "Z", "rows_along": "+Y",
         "row_spacing_m": args.row_spacing_mm * MM, "tree_spacing_m": args.tree_spacing_mm * MM,
         "trees": trees, "trellis": trellis, "pollinator_trees": [],
-        "semantics": ["flower", "leaf", "wood", "wood_trunk", "wood_thick", "wood_twig", "post", "wire", "ground"],
+        "semantics": ["flower", "fruitlet", "leaf", "wood", "wood_trunk", "wood_thick", "wood_twig", "post", "wire", "ground"],
         "colliders": {"tree_trunk": "mesh (meshSimplification)", "tree_branches_thick": "mesh (meshSimplification)",
                       "post": "box = post bounding box", "wire": f"capsules r={args.wire_collider_radius} m, "
                       f"<= {args.wire_segment} m", "ground": "mesh"},
