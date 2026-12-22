@@ -6,7 +6,7 @@ B=/home/workstation/blender/blender-4.2.1-linux-x64/blender
 D=results/obstacle
 S=${1:-51}
 date
-nice -n 10 $B -b --python scripts/generate_orchard.py -- --rows 2 --cols 3 --clusters 70,70 --variants 500 --seed $S \
+nice -n 10 $B -b --python scripts/generate_orchard.py -- --rows 2 --cols 3 --clusters 70,70,70,70,70,70 --variants 500 --seed $S \
   --artist-flowers --ai-petals --secondary-bud-weight 0.29 --scan-trees --output $D/orchard_s${S}_raw.blend > $D/orchard_s$S.log 2>&1
 echo "orchard rc=$?"; grep -E ": scan " $D/orchard_s$S.log
 nice -n 10 $B -b $D/orchard_s${S}_raw.blend --python scripts/add_leaf_rosettes.py -- --out $D/orchard_s${S}_leaves.blend > $D/leaves_s$S.log 2>&1

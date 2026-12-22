@@ -196,6 +196,9 @@ def add_wire(name, points, radius, sag_per_m, unit, mat):
     bpy.ops.object.convert(target="MESH")
     ob = bpy.context.object
     ob["semantic"] = "wire"
+    # world centreline (scene units) and radius, for the USD export's capsule colliders
+    ob["centerline"] = [c for p in pts for c in p]
+    ob["radius"] = radius
     return ob
 
 

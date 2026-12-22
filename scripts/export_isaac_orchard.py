@@ -30,6 +30,20 @@ placements.json and rewrites orchard.usda with every tree recorded so far.
 The .blend is in millimetres (generate_orchard.py); everything is written in
 metres.
 
+Spec v1 for oskar_mapping (2026-12, results/vacation_2026-12/PROMPTS.md section 3):
+- Semantics: class flower / leaf / wood / post / wire / ground; wood prims also
+  carry wood_trunk / wood_thick / wood_twig.
+- AI-atlas parts (artist flowers with --ai-petals, leaf rosettes): their UVs are
+  already in atlas space, so each Blender material becomes a UsdPreviewSurface
+  on its own base_color / roughness / normal images. Leaves are the rosette and
+  tuft leaves (Leaf_*); hidden Sapling leaf cards are skipped.
+- Trellis (scripts/add_trellis.py): trellis.usdc holds Post_NN (visual mesh with
+  box-projected rough_wood UVs plus a box collider equal to the post box) and
+  Wire_<lower|upper>_RR (visual tube plus a chain of capsule colliders, radius
+  --wire-collider-radius, segments <= 0.5 m); orchard.usda references them as
+  /Orchard/Post_NN and /Orchard/Wire_*. Colliders are invisible guide prims.
+- MANIFEST.json and README.md (tree heights, post positions, wire heights).
+
     blender -b ORCHARD.blend --python scripts/export_isaac_orchard.py -- --out DIR
     blender -b CHUNK_k.blend --python scripts/export_isaac_orchard.py -- --out DIR \
         --tree-start 2k --row r --col-start c
@@ -73,11 +87,15 @@ def parse_args():
     ap.add_argument("--petal-tris", type=int, default=70, help="triangle target per petal")
     ap.add_argument("--stamen-tris", type=int, default=6, help="triangle target per stamen or pistil")
     ap.add_argument("--green-tris", type=int, default=40, help="per sepal, receptacle or pedicel")
+    ap.add_argument("--leaf-tris", type=int, default=120, help="triangle target per rosette/tuft leaf")
     ap.add_argument("--tree-start", type=int, default=None,
                     help="chunk export: name this .blend's trees AppleTree_<start>, <start+1>, ...")
     ap.add_argument("--row", type=int, default=0, help="chunk export: orchard row of this .blend's trees")
     ap.add_argument("--col-start", type=int, default=0, help="chunk export: column of its first tree")
     ap.add_argument("--tree-spacing-mm", type=float, default=1000.0)
+    ap.add_argument("--wire-collider-radius", type=float, default=0.003, help="m")
+    ap.add_argument("--wire-segment", type=float, default=0.5, help="m, longest capsule")
+    ap.add_argument("--version", default="v1")
     return ap.parse_args(argv)
 
 
@@ -183,8 +201,39 @@ def write_mesh(stage, path, arr, material=None, label=None):
 
 
 def semantic(prim, label):
+    labels = [label] if isinstance(label, str) else list(label)
     prim.AddAppliedSchema("SemanticsLabelsAPI:class")
-    prim.CreateAttribute("semantics:labels:class", Sdf.ValueTypeNames.TokenArray, custom=False).Set([label])
+    prim.CreateAttribute("semantics:labels:class", Sdf.ValueTypeNames.TokenArray, custom=False).Set(labels)
+
+
+WOOD_LABELS = {"tree_trunk": ["wood", "wood_trunk"], "tree_branches_thick": ["wood", "wood_thick"],
+               "tree_twigs": ["wood", "wood_twig"]}
+
+
+def image_material(mats, bmat):
+    """UsdPreviewSurface from a Blender material's image textures (AI atlases:
+    UVs already in atlas space). Petals keep their pink-level tint."""
+    files = {}
+    for n in bmat.node_tree.nodes if bmat and bmat.use_nodes else []:
+        if n.type == "TEX_IMAGE" and n.image is not None:
+            f = Path(bpy.path.abspath(n.image.filepath)).resolve()
+            key = f.stem.lower().replace("rough_wood", "")  # Poly Haven names start with the asset
+            if "base" in key or "diff" in key:
+                files["diffuse"] = f
+            elif "normal" in key or "nor_" in key:
+                files["normal"] = f
+            elif "rough" in key:
+                files["roughness"] = f
+    if "diffuse" not in files:
+        return None
+    name = bmat.name.split(".")[0]
+    tint = None
+    if name.startswith("FlowerPetal_"):
+        level = name.split("_")[1]
+        tint = tuple(ms.PETAL_TINT.get(level, ms.PETAL_TINT["medium"]))[:3]
+    # texture files of different parts share names (base_color.png): copy them per folder
+    return mats.make(name, diffuse=files["diffuse"], tint=tint, roughness=files.get("roughness"),
+                     normal=files.get("normal"), prefix=files["diffuse"].parent.name)
 
 
 def collider(prim):
@@ -219,6 +268,7 @@ def split_bark(tree, thick_radius_mm):
     co = np.array([v.co[:] for v in bm.verts])
     zmin = co[:, 2].min()
     sets = {"tree_trunk": [], "tree_branches_thick": [], "tree_twigs": []}
+    stats = []
     for comp in parts:
         vids = np.unique([v.index for i in comp for v in bm.faces[i].verts])
         p = co[vids]
@@ -226,8 +276,14 @@ def split_bark(tree, thick_radius_mm):
         c = p - p.mean(0)
         axis = np.linalg.svd(c, full_matrices=False)[2][0]
         length = max(float(np.ptp(c @ axis)), 1e-6)
-        radius = area / (2 * math.pi * length)
-        if p[:, 2].min() <= zmin + 1e-6:
+        stats.append((p[:, 2].min(), length, area / (2 * math.pi * length)))
+    # Trunk: the longest part starting near the ground. Scanned trees (src/scan_trees.py)
+    # can have a short stub as their lowest tube, which alone is no trunk.
+    base = [k for k, (z0, _, _) in enumerate(stats) if z0 <= zmin + 100.0]
+    trunk = max(base, key=lambda k: stats[k][1])
+    for k, comp in enumerate(parts):
+        radius = stats[k][2]
+        if k == trunk:
             sets["tree_trunk"] += comp
         elif radius >= thick_radius_mm:
             sets["tree_branches_thick"] += comp
@@ -262,15 +318,15 @@ class Materials:
         UsdGeom.Scope.Define(stage, self.looks)
         self.cache = {}
 
-    def texture(self, src):
-        dst = self.out / "textures" / Path(src).name
+    def texture(self, src, prefix=None):
+        dst = self.out / "textures" / (f"{prefix}_{Path(src).name}" if prefix else Path(src).name)
         if not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(src, dst)
         return f"./textures/{dst.name}"
 
     def make(self, name, color=None, diffuse=None, tint=None, opacity=None, roughness=None,
-             normal=None, rough_value=0.6):
+             normal=None, rough_value=0.6, metallic=0.0, prefix=None):
         if name in self.cache:
             return self.cache[name]
         path = f"{self.looks}/{name}"
@@ -279,7 +335,7 @@ class Materials:
         sh.CreateIdAttr("UsdPreviewSurface")
         mat.CreateSurfaceOutput().ConnectToSource(sh.ConnectableAPI(), "surface")
         sh.CreateInput("useSpecularWorkflow", Sdf.ValueTypeNames.Int).Set(0)
-        sh.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(0.0)
+        sh.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(float(metallic))
         reader = None
 
         def tex(file, out_name, out_type, colorspace, scale=None):
@@ -290,7 +346,7 @@ class Materials:
                 reader.CreateInput("varname", Sdf.ValueTypeNames.Token).Set("st")
             t = UsdShade.Shader.Define(self.stage, f"{path}/{out_name}_tex")
             t.CreateIdAttr("UsdUVTexture")
-            t.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(self.texture(file))
+            t.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(self.texture(file, prefix))
             t.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(reader.ConnectableAPI(), "result")
             t.CreateInput("wrapS", Sdf.ValueTypeNames.Token).Set("repeat")
             t.CreateInput("wrapT", Sdf.ValueTypeNames.Token).Set("repeat")
@@ -395,6 +451,8 @@ def prepare(trees, args):
         for part, obj in bark[t.name].items():
             decimate(obj, RATIOS(args)[part])
         for f in t.children:
+            if f.name.startswith("Leaf_") and f.type == "MESH":
+                decimate(f, target=args.leaf_tris)
             if f.name.startswith("Flower_C"):
                 for g in f.children_recursive:
                     if g.type == "MESH":
@@ -421,7 +479,7 @@ def export_tree(tree, bark_parts, out, args):
         arr = transform(mesh_arrays(obj), Matrix.Scale(MM, 4))
         if arr["uv"] is not None:
             arr["uv"] = arr["uv"] * np.array([4.0, 1.0], np.float32)  # the bark shader's Mapping scale
-        mesh = write_mesh(stage, f"/{name}/{part}", arr, bark, "trunk" if part == "tree_trunk" else "branch")
+        mesh = write_mesh(stage, f"/{name}/{part}", arr, bark, WOOD_LABELS[part])
         if part != "tree_twigs":
             collider(mesh.GetPrim())
         count[part] = tris(arr)
@@ -430,11 +488,27 @@ def export_tree(tree, bark_parts, out, args):
                          opacity=LEAF / "Apple_Tree_qfynD2_4K_Opacity.jpg",
                          roughness=LEAF / "Apple_Tree_qfynD2_4K_Roughness.jpg",
                          normal=LEAF / "Apple_Tree_qfynD2_4K_Normal.jpg")
-    leaves = [c for c in tree.children if c.name.startswith("leaves") and c.type == "MESH"]
+    leaves = [c for c in tree.children if c.name.startswith("leaves") and c.type == "MESH" and not c.hide_render]
     arr = merge([transform(mesh_arrays(c), local(c) @ Matrix.Scale(MM, 4)) for c in leaves])
+    count["leaves"] = 0
     if arr is not None:
         write_mesh(stage, f"/{name}/leaves", arr, leaf_mat, "leaf")
         count["leaves"] = tris(arr)
+    # rosette and tuft leaves (add_leaf_rosettes.py): one mesh per atlas sheet under /leaves
+    by_mat = defaultdict(list)
+    for c in tree.children:
+        if c.name.startswith("Leaf_") and c.type == "MESH" and not c.hide_render:
+            by_mat[c.active_material.name if c.active_material else ""].append(c)
+    if by_mat and arr is None:
+        semantic(UsdGeom.Xform.Define(stage, f"/{name}/leaves").GetPrim(), "leaf")
+    for k, (mname, objs) in enumerate(sorted(by_mat.items())):
+        larr = merge([transform(mesh_arrays(c), local(c) @ Matrix.Scale(MM, 4)) for c in objs])
+        if larr is None:
+            continue
+        mat = image_material(mats, bpy.data.materials.get(mname)) or leaf_mat
+        prim = mname.split(".")[0].replace("Leaf_ai_", "") or f"part{k}"
+        write_mesh(stage, f"/{name}/leaves/{prim}" if arr is None else f"/{name}/leaves_{prim}", larr, mat, "leaf")
+        count["leaves"] += tris(larr)
 
     part_mats = {}
     flowers = [c for c in tree.children if c.name.startswith("Flower_C")]
@@ -449,13 +523,20 @@ def export_tree(tree, bark_parts, out, args):
             if g.type != "MESH" or not g.data.polygons:
                 continue
             kind, _ = flower_kind(g, args)
-            if kind == "petals":
+            ai = g.active_material is not None and "_ai_" in g.active_material.name
+            if ai:
+                # AI atlas material: group by material, UVs used as they are
+                mkey = g.active_material.name.split(".")[0]
+                if mkey not in part_mats:
+                    part_mats[mkey] = image_material(mats, g.active_material)
+                kind = f"{kind}:{mkey}"
+            elif kind == "petals":
                 petal_mat = petal_mat or petal_material(mats, g.active_material.name.split(".")[0])
             elif kind not in part_mats:
                 part_mats[kind] = mats.make({"stamens": "Stamen", "pistil": "Pistil", "green": "FlowerGreen"}[kind],
                                             color=principled_color(g.active_material), rough_value=0.7)
             arr = transform(mesh_arrays(g), local(g) @ Matrix.Scale(MM, 4))  # tree-local metres
-            if kind == "petals" and arr["uv"] is not None:
+            if kind == "petals" and not ai and arr["uv"] is not None:
                 arr["uv"] = petal_uv(arr["uv"], g.name)
             if "Receptacle" in g.name:
                 centre.append(arr["co"].mean(0))
@@ -472,12 +553,18 @@ def export_tree(tree, bark_parts, out, args):
         fx = UsdGeom.Xform.Define(stage, fpath)
         fx.AddTransformOp().Set(gf(xf))
         semantic(fx.GetPrim(), "flower")
-        for kind, mat in (("petals", petal_mat), *((k, part_mats.get(k)) for k in ("green", "stamens", "pistil"))):
+        order = [("petals", petal_mat), *((k, part_mats.get(k)) for k in ("green", "stamens", "pistil"))]
+        order += [(k, part_mats.get(k.split(":", 1)[1])) for k in sorted(groups) if ":" in k]
+        used = defaultdict(int)
+        for kind, mat in order:
             arr = merge(groups.get(kind, []))
             if arr is None:
                 continue
             arr = transform(arr, to_flower)
-            write_mesh(stage, f"{fpath}/{kind}", arr, mat)
+            base = kind.split(":")[0]
+            prim = base if used[base] == 0 else f"{base}_{used[base]}"
+            used[base] += 1
+            write_mesh(stage, f"{fpath}/{prim}", arr, mat)
             fl_tris += tris(arr)
     count["flowers"] = fl_tris
     count["n_flowers"] = len(flowers)
@@ -546,7 +633,146 @@ def main():
         print(f"{t.name}: at x={m.translation.x:.2f} y={m.translation.y:.2f} m, {counts['n_flowers']} flowers, "
               f"{total} triangles {counts}", flush=True)
     placements_file.write_text(json.dumps(placements, indent=1))
+    trellis = export_trellis(out, frame, args) if args.tree_start is None else None
     compose(out, placements, args)
+    heights = {t.name: max((t.matrix_world @ Vector(c)).z for c in t.bound_box) * MM for t in trees}
+    write_docs(out, placements, heights, trellis, args)
+
+
+def principled_values(bmat):
+    for n in bmat.node_tree.nodes if bmat and bmat.use_nodes else []:
+        if n.type == "BSDF_PRINCIPLED":
+            return (tuple(n.inputs["Base Color"].default_value)[:3], n.inputs["Metallic"].default_value,
+                    n.inputs["Roughness"].default_value)
+    return (0.05, 0.05, 0.06), 0.5, 0.5
+
+
+def box_uv(arr, tile):
+    """Box projection per face corner on the dominant normal axis (object space, metres)."""
+    co = arr["co"][arr["idx"]]
+    ax = np.abs(arr["nrm"]).argmax(1)
+    uv = np.where((ax == 0)[:, None], co[:, [1, 2]], np.where((ax == 1)[:, None], co[:, [0, 2]], co[:, [0, 1]]))
+    return (uv / tile).astype(np.float32)
+
+
+def capsules(points, max_len):
+    """Split a polyline (N x 3, metres) into chords of at most max_len."""
+    out, start, acc = [], 0, 0.0
+    for i in range(1, len(points)):
+        step = float(np.linalg.norm(points[i] - points[i - 1]))
+        if acc + step > max_len and i - 1 > start:
+            out.append((points[start], points[i - 1]))
+            start, acc = i - 1, 0.0
+        acc += step
+    out.append((points[start], points[-1]))
+    return out
+
+
+def export_trellis(out, frame, args):
+    """trellis.usdc: posts and wires from add_trellis.py, in orchard metres. Returns README info."""
+    posts = sorted((o for o in bpy.data.objects if o.get("semantic") == "post"), key=lambda o: o.name)
+    wires = sorted((o for o in bpy.data.objects if o.get("semantic") == "wire"), key=lambda o: o.name)
+    if not posts and not wires:
+        return None
+    stage = Usd.Stage.CreateNew(str(out / "trellis.usdc"))
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    root = UsdGeom.Xform.Define(stage, "/Trellis")
+    stage.SetDefaultPrim(root.GetPrim())
+    info = {"posts": [], "wires": []}
+    for p in posts:
+        arr = transform(mesh_arrays(p), Matrix.Scale(MM, 4))  # post-local metres
+        arr["uv"] = box_uv(arr, 0.35)
+        xf = UsdGeom.Xform.Define(stage, f"/Trellis/{p.name}")
+        m = frame @ to_m(p.matrix_world)
+        xf.AddTransformOp().Set(gf(m))
+        semantic(xf.GetPrim(), "post")
+        # Looks inside each prim: orchard.usda references the prims one by one
+        mats = Materials(stage, f"/Trellis/{p.name}", out)
+        mat = image_material(mats, p.active_material) if p.active_material else None
+        write_mesh(stage, f"/Trellis/{p.name}/visual", arr, mat, "post")
+        lo, hi = arr["co"].min(0), arr["co"].max(0)
+        box = UsdGeom.Cube.Define(stage, f"/Trellis/{p.name}/collider")
+        box.CreateSizeAttr(1.0)
+        box.AddTranslateOp().Set(Gf.Vec3d(*map(float, (lo + hi) / 2)))
+        box.AddScaleOp().Set(Gf.Vec3f(*map(float, hi - lo)))
+        box.CreatePurposeAttr(UsdGeom.Tokens.guide)
+        UsdPhysics.CollisionAPI.Apply(box.GetPrim())
+        base = m @ Vector((float((lo[0] + hi[0]) / 2), float((lo[1] + hi[1]) / 2), float(lo[2])))
+        info["posts"].append({"name": p.name, "x": round(base.x, 3), "y": round(base.y, 3),
+                              "height_m": round(float(hi[2] - lo[2]), 3), "tree": p.get("tree")})
+    for w in wires:
+        to_orchard = frame @ Matrix.Scale(MM, 4) @ w.matrix_world
+        arr = transform(mesh_arrays(w), to_orchard)
+        colour, metal, rough = principled_values(w.active_material)
+        xf = UsdGeom.Xform.Define(stage, f"/Trellis/{w.name}")
+        mats = Materials(stage, f"/Trellis/{w.name}", out)
+        mat = mats.make(w.active_material.name.split(".")[0] if w.active_material else "wire",
+                        color=colour, rough_value=rough, metallic=metal)
+        semantic(xf.GetPrim(), "wire")
+        write_mesh(stage, f"/Trellis/{w.name}/visual", arr, mat, "wire")
+        pts = np.array(list(w["centerline"]), float).reshape(-1, 3)
+        a = np.array(to_orchard, float)
+        pts = pts @ a[:3, :3].T + a[:3, 3]
+        segs = capsules(pts, args.wire_segment)
+        for k, (p0, p1) in enumerate(segs):
+            d = p1 - p0
+            length = float(np.linalg.norm(d))
+            cap = UsdGeom.Capsule.Define(stage, f"/Trellis/{w.name}/collider_{k:03d}")
+            cap.CreateAxisAttr(UsdGeom.Tokens.z)
+            cap.CreateRadiusAttr(args.wire_collider_radius)
+            cap.CreateHeightAttr(length)
+            rot = Vector((0, 0, 1)).rotation_difference(Vector(d.tolist()) / max(length, 1e-9))
+            m = Matrix.Translation(Vector(((p0 + p1) / 2).tolist())) @ rot.to_matrix().to_4x4()
+            cap.AddTransformOp().Set(gf(m))
+            cap.CreatePurposeAttr(UsdGeom.Tokens.guide)
+            UsdPhysics.CollisionAPI.Apply(cap.GetPrim())
+        info["wires"].append({"name": w.name, "height_m": round(float(w.get("height_m", 0)), 3),
+                              "length_m": round(float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum()), 2),
+                              "capsules": len(segs), "longest_capsule_m": round(max(float(np.linalg.norm(b - a))
+                                                                                    for a, b in segs), 3)})
+    stage.GetRootLayer().Save()
+    print(f"wrote trellis.usdc: {len(posts)} posts, {len(wires)} wires", flush=True)
+    return info
+
+
+def write_docs(out, placements, heights, trellis, args):
+    files = [f for f in out.rglob("*") if f.is_file()]
+    size = sum(f.stat().st_size for f in files)
+    trees = {n: {"x": round(placements[n][0][3], 3), "y": round(placements[n][1][3], 3),
+                 "height_m": round(heights.get(n, 0.0), 3),
+                 "usd_mb": round((out / f"{n}.usdc").stat().st_size / 1e6, 1)} for n in sorted(placements)}
+    manifest = {
+        "version": args.version, "root": "orchard.usda", "default_prim": "/Orchard",
+        "metersPerUnit": 1.0, "upAxis": "Z", "rows_along": "+Y",
+        "row_spacing_m": args.row_spacing_mm * MM, "tree_spacing_m": args.tree_spacing_mm * MM,
+        "trees": trees, "trellis": trellis, "pollinator_trees": [],
+        "semantics": ["flower", "leaf", "wood", "wood_trunk", "wood_thick", "wood_twig", "post", "wire", "ground"],
+        "colliders": {"tree_trunk": "mesh (meshSimplification)", "tree_branches_thick": "mesh (meshSimplification)",
+                      "post": "box = post bounding box", "wire": f"capsules r={args.wire_collider_radius} m, "
+                      f"<= {args.wire_segment} m", "ground": "mesh"},
+        "thick_branch_min_diameter_mm": 2 * args.thick_radius_mm,
+        "package_mb": round(size / 1e6, 1), "files": len(files),
+    }
+    (out / "MANIFEST.json").write_text(json.dumps(manifest, indent=1))
+    lines = [f"# Scanned-tree orchard {args.version} for Isaac Sim", "",
+             "Open `orchard.usda` (metersPerUnit 1, Z up, ground z = 0, rows along +Y). One USD per tree, "
+             "posts and wires in `trellis.usdc`; all paths relative. Check: "
+             "`python check_isaac_orchard.py orchard.usda` (fails on unresolved references).", "",
+             "| tree | x m | y m | height m |", "|---|---|---|---|"]
+    lines += [f"| {n} | {t['x']} | {t['y']} | {t['height_m']} |" for n, t in trees.items()]
+    if trellis:
+        lines += ["", "| post | x m | y m | height m |", "|---|---|---|---|"]
+        lines += [f"| {p['name']} | {p['x']} | {p['y']} | {p['height_m']} |" for p in trellis["posts"]]
+        lines += ["", "| wire | height m | length m | capsules |", "|---|---|---|---|"]
+        lines += [f"| {w['name']} | {w['height_m']} | {w['length_m']} | {w['capsules']} |" for w in trellis["wires"]]
+    lines += ["", "Pollinator trees: none.", "",
+              "Colliders: static CollisionAPI only (no rigid bodies) on tree_trunk, tree_branches_thick "
+              f"(branches >= {2 * args.thick_radius_mm:.0f} mm diameter), posts (box) and wires (capsules); "
+              "none on twigs, leaves or flowers. Collider prims have purpose guide (invisible).", "",
+              f"Package size {size / 1e9:.2f} GB, {len(files)} files."]
+    (out / "README.md").write_text("\n".join(lines) + "\n")
+    print(f"wrote MANIFEST.json and README.md ({size / 1e9:.2f} GB)", flush=True)
 
 
 def compose(out, placements, args):
@@ -564,6 +790,14 @@ def compose(out, placements, args):
         prim.AddTransformOp().Set(gf(m))
         xs.append(m.translation.x)
         ys.append(m.translation.y)
+
+    if (out / "trellis.usdc").exists():
+        tl = Usd.Stage.Open(str(out / "trellis.usdc"))
+        for child in tl.GetPrimAtPath("/Trellis").GetChildren():
+            if child.GetName() == "Looks":
+                continue
+            prim = stage.DefinePrim(f"/Orchard/{child.GetName()}", "Xform")
+            prim.GetReferences().AddReference("./trellis.usdc", child.GetPath())
 
     # Ground: a flat textured quad covering the alleys and headlands, with a static collider.
     if not (out / "textures" / "grass.png").exists():

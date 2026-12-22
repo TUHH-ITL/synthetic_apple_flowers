@@ -4,6 +4,11 @@ Opens orchard.usda with pxr and reports stage metadata, per-tree prim names,
 flower count and size, triangles, colliders and unresolved asset paths.
 
     blender -b --python scripts/check_isaac_orchard.py -- results/isaac_orchard_v1/usd/orchard.usda
+    python check_isaac_orchard.py orchard.usda      (any Python with pxr, e.g. Isaac Sim's)
+
+Also checks the spec v1 parts: unresolved references (a failing reference
+leaves an empty prim), posts (box collider), wires (capsule colliders,
+segments <= 0.5 m) and semantics labels on every tree part, post and wire.
 """
 import re
 import sys
@@ -13,6 +18,11 @@ import numpy as np
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
 FLOWER = re.compile(r"^Flower_C\d+_[KS]_\d+$")
+
+
+def labels(p):
+    a = p.GetAttribute("semantics:labels:class")
+    return list(a.Get() or []) if a else []
 
 
 def main(path):
@@ -66,6 +76,27 @@ def main(path):
             fail(f"{tree.GetName()}: colliders on {colliders}")
         if not wood or not flowers:
             fail(f"{tree.GetName()}: missing wood or flowers")
+        unlabelled = [k.GetName() for k in kids if k.GetName() != "Looks" and not labels(k)]
+        if unlabelled:
+            fail(f"{tree.GetName()}: no semantics on {unlabelled[:5]}")
+    posts = [p for p in orchard.GetChildren() if p.GetName().startswith("Post_")]
+    wires = [p for p in orchard.GetChildren() if p.GetName().startswith("Wire_")]
+    for p in posts:
+        col = [c for c in Usd.PrimRange(p) if c.HasAPI(UsdPhysics.CollisionAPI)]
+        if labels(p) != ["post"] or len(col) != 1 or not col[0].IsA(UsdGeom.Cube):
+            fail(f"{p.GetName()}: labels {labels(p)}, colliders {[c.GetTypeName() for c in col]}")
+    longest = 0.0
+    for w in wires:
+        caps = [c for c in Usd.PrimRange(w) if c.HasAPI(UsdPhysics.CollisionAPI)]
+        if labels(w) != ["wire"] or not caps or not all(c.IsA(UsdGeom.Capsule) for c in caps):
+            fail(f"{w.GetName()}: labels {labels(w)}, {len(caps)} colliders")
+        longest = max([longest] + [UsdGeom.Capsule(c).GetHeightAttr().Get() for c in caps])
+    if longest > 0.5 + 1e-6:
+        fail(f"wire capsule {longest:.3f} m > 0.5 m")
+    print(f"trellis: {len(posts)} posts, {len(wires)} wires, longest capsule {longest:.3f} m")
+    empty = [p.GetPath() for p in orchard.GetChildren() if p.HasAuthoredReferences() and not p.GetChildren()]
+    if empty:
+        fail(f"unresolved references {empty[:5]}")
     # Every texture must resolve relative to the layer that names it.
     missing = set()
     for p in stage.Traverse():
@@ -83,4 +114,4 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[sys.argv.index("--") + 1])
+    main(sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else sys.argv[1])
