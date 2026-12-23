@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vacation log</title>
+<meta name="claude:search" content="A daily log of autonomous work on synthetic apple-flower datasets, obstacle segmentation and an Isaac orchard package. Each day lists results, decisions and rendered images with captions. Reads like a lab notebook or progress journal.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#111,#eee);--plane:light-dark(#d8d8d4,#2a2a28);--acc:#ffe600;--mute:light-dark(#555,#aaa)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+header{background:var(--plane);padding:40px 16px 24px}
+.w{max-width:1240px;margin:0 auto;padding:0 16px}
+h1{font-size:clamp(32px,5vw,52px);line-height:1.05;font-weight:500;margin:0 0 8px}
+h2{font-size:28px;font-weight:500;margin:40px 0 4px}
+h3{font-size:17px;margin:20px 0 4px}
+.now{display:inline-block;background:var(--acc);color:#111;padding:2px 8px;font-weight:700}
+.hero img{width:100%;max-height:55vh;object-fit:cover;display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px;margin-top:12px}
+figure{margin:0}figure img{width:100%;display:block;background:var(--plane)}
+figcaption{font-size:14px;color:var(--mute);margin-top:6px}
+ul{padding-left:20px;max-width:70ch}li{margin:3px 0}
+p{max-width:70ch}footer{padding:40px 16px;color:var(--mute);font-size:14px}
+</style></head><body>
+<header><div class="w"><h1>Vacation log</h1><p>Autonomous work 2026-12-22 to 2027-01-04: flower and fruitlet instance models, obstacle segmenter (wood, post, wire), Isaac orchard package for oskar_mapping. Updated daily.</p><p id="status"></p></div></header>
+<main class="w" id="days"></main>
+<footer class="w">Source: results/vacation_2026-12/SUMMARY.md and visuals/. Images are Cycles CPU test renders.</footer>
+<script>
+{
+const status = "Latest 2026-12-23 20:30: YOLO matches Mask R-CNN on fold 0; realism orchard built, render waits for GPU; 7 jobs queued.";
+const days = [
+ {date:"2026-12-23", title:"YOLO fold 0, scene realism from real frames",
+  points:[
+   "YOLO11m-seg fold 0 fine-tune matches Mask R-CNN (segm AP, all real data): 33.5 vs 34.0 from mix4 pretrain, 32.0 vs 32.2 from COCO. With one field: 23.9 vs 20.5. YOLO is the Orin path.",
+   "YOLO does not transfer zero-shot from synthetic data (0.4-1.2 AP, Mask R-CNN 15-22), but mix4 pretraining adds 12 AP over COCO when real data is scarce.",
+   "Tree A/B (sapling vs scanned trees): 10.3 / 9.9 / 10.6 AP, within noise; scanned trees stay default.",
+   "Scene details from labelled real frames: fruiting spurs, wires wrapped round posts, yellow ties, irrigation pipe (also exported to Isaac as class pipe), young reddish wood, 6-8 clusters per metre, per-tree bud share, fruitlet-stage shoots and leaves.",
+   "Browned and fallen petals built but kept out of the realism arm: the real validation set has none.",
+   "Obstacle render done (120 tiles); SegFormer-B2 retrying at batch 2 after running out of GPU memory.",
+   "Long YOLO fold jobs split to stay under the 4 h queue rule."],
+  imgs:[
+   ["2026-12-23/usd_v1_overview.jpg","Isaac USD package v1 (262 MB) re-imported: 6 scanned trees in 2 rows, 2147 flowers, posts and wires."],
+   ["2026-12-23/fem_test_sam3_masks.jpg","FEM fruitlet test images: oriented boxes turned into SAM 3 masks, the real fruitlet test set."],
+   ["2026-12-23/fruitlet_close.jpg","Fruitlet model close-up: hairy body, sepals, stalk."]]},
+ {date:"2026-12-22", title:"Obstacle pipeline and Isaac exporter v1",
+  points:[
+   "Orin (TensorRT 11.4): SegFormer-B2 FP16 at 1920x1200 runs in 145.9 ms, chosen obstacle model. Mask R-CNN does not build; instance path is YOLO-seg / RTMDet-Ins. YOLO11m-seg FP16 39.9 ms.",
+   "15 ZED X frames hand-labelled (test 20, 22, 27, 34, 36) plus 20 Basler; 4-class masks (background, wood, post, wire, ignore).",
+   "SegFormer trainer gets obstacle mode with per-class IoU; ONNX export with uint8 label output.",
+   "Posts (rough_wood) and two wires at 1.60/1.90 m with ±0.08 m jitter; scanned AppleQSM trees, texture no longer stretched.",
+   "Leaf rosettes now avoid branches (BVH collision).",
+   "Isaac USD exporter to spec v1: wood semantics, post box and wire capsule colliders, manifest, check script. 2-tree test passes, 0.12 GB.",
+   "Queued on GPU0: tree A/B trainings, obstacle render + SegFormer-B2, YOLO11m pretrain + 3 folds."],
+  imgs:[
+   ["2026-12-22/trellis_v1_scan_trees.jpg","Posts and wires on the scanned-tree orchard: uniform rough_wood scale, lower wire galvanised, upper wire dark."],
+   ["2026-12-22/usd_test_reimport.jpg","Isaac USD test package re-imported into Blender: posts, wires, AI-atlas leaves and petals."],
+   ["2026-12-22/trellis_v0_closeup.jpg","First trellis test on a Sapling orchard (replaced by scanned trees after feedback)."]]}
+];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+document.getElementById("status").innerHTML = '<span class="now">' + esc(status) + '</span>';
+document.getElementById("days").innerHTML = days.map(d =>
+ `<section><h2>${esc(d.date)}</h2><h3>${esc(d.title)}</h3>
+  <ul>${d.points.map(p => `<li>${esc(p)}</li>`).join("")}</ul>
+  <div class="grid">${d.imgs.map(([f,c]) => `<figure><img src="img/${esc(f)}" alt="${esc(c)}" loading="lazy"><figcaption>${esc(c)}</figcaption></figure>`).join("")}</div></section>`
+).join("");
+}
+</script></body></html>
