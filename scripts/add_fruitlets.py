@@ -7,6 +7,9 @@ AppleTree_*) becomes a fruitlet cluster at the same spurs:
   flowers), the king almost always among them;
 - one growth stage per scene (--stage-mm), king 10-30% larger than the sides,
   sides spread +-25%, a few stragglers much smaller (they would drop next);
+- stalks spread less than the blossom's pedicels: each stalk turns towards the
+  cluster's mean stalk direction, keeping --spread (a,b: drawn per cluster) of
+  its angle from it;
 - fruitlets droop with size: the stalk turns about its spur end from the
   flower's stalk direction towards hanging down, by up to --droop-deg at 25 mm;
 - every fruitlet stalk starts at the spur point of its flower's pedicel (the
@@ -142,11 +145,14 @@ def main(argv):
     ap.add_argument("--stage-mm", default="10", help="median side-fruitlet diameter (mm); 'a,b' draws one per tree")
     ap.add_argument("--keep", default="4,6", help="fruitlets left per cluster after drop (min,max)")
     ap.add_argument("--droop-deg", type=float, default=70.0, help="droop at 25 mm (less on smaller ones)")
+    ap.add_argument("--spread", default="0.35,0.7",
+                    help="share of each stalk's angle from the cluster mean kept (min,max per cluster); 1 = as the flowers")
     ap.add_argument("--fraction", type=float, default=1.0, help="share of clusters converted")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     rng = random.Random(a.seed)
     kmin, kmax = (int(x) for x in a.keep.split(","))
+    sp_lo, sp_hi = (float(x) for x in (a.spread + "," + a.spread).split(",")[:2])
     lo, hi = (float(x) for x in (a.stage_mm + "," + a.stage_mm).split(",")[:2])
     tree_stage = {}
 
@@ -178,7 +184,17 @@ def main(argv):
         n = min(len(poses), rng.randint(kmin, kmax))
         keep_king = bool(kings) and rng.random() < 0.95
         chosen = (kings[:1] if keep_king else []) + sides[: n - (1 if keep_king else 0)]
+        # cluster mean stalk direction; each stalk keeps only part of its angle from it
+        mean = Vector()
+        for (loc, _r, _s), _k, sp, _l in poses:
+            mean += (loc - sp).normalized()
+        mean = mean.normalized() if mean.length > 1e-6 else Vector((0, 0, 1))
+        keep_spread = rng.uniform(sp_lo, sp_hi)
         for (loc, rot, sc), king, spur, stalk in chosen:
+            z = rot @ Vector((0, 0, 1))
+            axis = z.cross(mean)
+            if axis.length > 1e-6:
+                rot = Quaternion(axis.normalized(), z.angle(mean) * (1.0 - keep_spread)) @ rot
             d = stage_mm * (rng.uniform(1.1, 1.3) if king else rng.uniform(0.75, 1.25))
             if not king and rng.random() < 0.12:
                 d *= rng.uniform(0.45, 0.65)  # straggler about to drop
