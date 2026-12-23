@@ -11,8 +11,17 @@ Trees are the root objects named AppleTree*; rows are found by clustering the tr
 positions across the row direction (nearest neighbours lie along the row).
 Scene units are detected from the tree size (Sapling orchards are in mm).
 
-Every new object gets the custom property "semantic" ("post" or "wire"), and the
+Every post and wire gets the custom property "semantic" ("post" or "wire"), and the
 posts "post_id", wires "wire_id", for the dataset generator and the USD export.
+
+Details from the labelled real frames (2026-12-23):
+- the post stands against the trunk (--post-offset -1: trunk radius + half the post);
+- each wire is tied around every post with 1-2 turns (merged into the wire mesh, so
+  the turns are "wire" and the export's capsule centreline stays the straight run);
+- trunk and post are held together by 2-4 flat yellow ties (~9 mm tape around both);
+- many rows have a black irrigation pipe (16-20 mm) at 0.35-0.6 m along the posts.
+Ties and pipe get no "semantic": the real labels leave them background / ignore, so
+they are distractors in the masks, not obstacles.
 
     blender -b ORCHARD.blend --python scripts/add_trellis.py -- --out OUT.blend [--seed 0]
 """
@@ -42,7 +51,11 @@ def parse(argv):
     ap.add_argument("--wire-diameter", type=float, default=0.004, help="m")
     ap.add_argument("--sag", type=float, default=0.012, help="m of sag per 1 m span")
     ap.add_argument("--post-size", type=float, nargs=2, default=[0.07, 0.05], help="m, across x along")
-    ap.add_argument("--post-offset", type=float, default=0.12, help="m from trunk, along the row")
+    ap.add_argument("--post-offset", type=float, default=-1.0,
+                    help="m from trunk centre, along the row; <0: against the trunk (estimated radius + half post)")
+    ap.add_argument("--bands", type=int, nargs=2, default=[2, 4], help="yellow ties per tree (min max)")
+    ap.add_argument("--pipe", type=float, default=0.75, help="probability of an irrigation pipe per row")
+    ap.add_argument("--wraps", type=float, nargs=2, default=[1.0, 2.0], help="turns of each wire around a post")
     ap.add_argument("--galvanised", type=float, default=0.25)
     ap.add_argument("--extend", type=float, default=0.6, help="m of wire beyond the end posts")
     return ap.parse_args(argv)
@@ -64,6 +77,156 @@ def world_height(obj):
         for c in ev.bound_box:
             top = max(top, (ev.matrix_world @ Vector(c)).z)
     return top - obj.matrix_world.translation.z
+
+
+def trunk_centre_radius(tree, unit):
+    """Trunk centre (world, z=0) and radius from the tree mesh vertices 0.25-0.6 m above its base."""
+    base = tree.matrix_world.translation.copy()
+    pts = []
+    for o in [tree, *tree.children_recursive]:
+        if o.type != "MESH" or o.get("semantic"):
+            continue
+        mw = o.matrix_world
+        for v in o.data.vertices:
+            w = mw @ v.co
+            dz = (w.z - base.z) * unit
+            if 0.25 < dz < 0.6 and ((w - base).xy.length * unit) < 0.12:
+                pts.append(w)
+    if len(pts) < 8:
+        return Vector((base.x, base.y, 0)), 0.03 / unit
+    c = sum(pts, Vector()) / len(pts)
+    r = statistics.median((p - c).xy.length for p in pts)
+    return Vector((c.x, c.y, 0)), max(r, 0.01 / unit)
+
+
+def curve_object(name, pts, cyclic=False, bevel=0.0, extrude=0.0, mat=None):
+    cu = bpy.data.curves.new(name, "CURVE")
+    cu.dimensions = "3D"
+    cu.bevel_depth = bevel
+    cu.bevel_resolution = 2
+    cu.extrude = extrude
+    sp = cu.splines.new("POLY")
+    sp.points.add(len(pts) - 1)
+    for sp_pt, p in zip(sp.points, pts):
+        sp_pt.co = (*p, 1)
+    sp.use_cyclic_u = cyclic
+    ob = bpy.data.objects.new(name, cu)
+    bpy.context.scene.collection.objects.link(ob)
+    if mat:
+        ob.data.materials.append(mat)
+    for o in bpy.context.selected_objects:
+        o.select_set(False)
+    bpy.context.view_layer.objects.active = ob
+    ob.select_set(True)
+    bpy.ops.object.convert(target="MESH")
+    return bpy.context.object
+
+
+def rect_loop(centre, half_x, half_y, z, n_side=6):
+    """Points around a rectangle (rounded a little at the corners), counter-clockwise."""
+    pts = []
+    corners = [(half_x, half_y), (-half_x, half_y), (-half_x, -half_y), (half_x, -half_y)]
+    for (x0, y0), (x1, y1) in zip(corners, corners[1:] + corners[:1]):
+        for i in range(n_side):
+            t = i / n_side
+            pts.append(Vector((centre.x + x0 + (x1 - x0) * t, centre.y + y0 + (y1 - y0) * t, z)))
+    return pts
+
+
+def post_section(post, z, margin, n_side=6):
+    """Loop of points around the (rotated, slightly leaning) post's cross-section at world
+    height z, pushed out by margin; corners from the post mesh's bounding box."""
+    mw = post.matrix_world
+    bb = [Vector(c) for c in post.bound_box]
+    zl = (min(c.z for c in bb), max(c.z for c in bb))
+    xs = (min(c.x for c in bb), max(c.x for c in bb))
+    ys = (min(c.y for c in bb), max(c.y for c in bb))
+    corners = []
+    for x, y in ((xs[1], ys[1]), (xs[0], ys[1]), (xs[0], ys[0]), (xs[1], ys[0])):
+        pb, pt = mw @ Vector((x, y, zl[0])), mw @ Vector((x, y, zl[1]))
+        t = (z - pb.z) / (pt.z - pb.z)
+        corners.append(pb.lerp(pt, t))
+    c = sum(corners, Vector()) / 4
+    corners = [c + (q - c) + (q - c).normalized() * margin * 1.42 for q in corners]
+    pts = []
+    for q0, q1 in zip(corners, corners[1:] + corners[:1]):
+        for i in range(n_side):
+            q = q0.lerp(q1, i / n_side)
+            pts.append(Vector((q.x, q.y, z)))
+    return pts
+
+
+def hull2d(pts):
+    p = sorted(set((round(q.x, 6), round(q.y, 6)) for q in pts))
+    if len(p) < 3:
+        return p
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for q in p:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(p):
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], q) <= 0:
+            hi.pop()
+        hi.append(q)
+    return lo[:-1] + hi[:-1]
+
+
+def plain_material(name, rgb, rough, rng, spec=0.5):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    j = rng.uniform(0.85, 1.1)
+    bsdf.inputs["Base Color"].default_value = (rgb[0] * j, rgb[1] * j, rgb[2] * j, 1)
+    bsdf.inputs["Roughness"].default_value = rough
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = spec
+    return mat
+
+
+def add_band(name, trunk_c, trunk_r, post, z, unit, mat, rng):
+    """Flat tape (~9 mm) looped around trunk and post together, slightly tilted."""
+    m = 0.0008 / unit
+    pts = [Vector((trunk_c.x + (trunk_r + m) * math.cos(a), trunk_c.y + (trunk_r + m) * math.sin(a), 0))
+           for a in (2 * math.pi * k / 32 for k in range(32))]
+    pts += post_section(post, z, m + 0.0008 / unit, 3)
+    hull = hull2d(pts)
+    # 2D curve in the object's XY plane: extrude then runs along local z, giving an upright
+    # tape; the object's small rotation tilts it like a hand-tied band.
+    cu = bpy.data.curves.new(name, "CURVE")
+    cu.dimensions = "2D"
+    cu.fill_mode = "NONE"
+    cu.extrude = rng.uniform(0.004, 0.0055) / unit
+    sp = cu.splines.new("POLY")
+    sp.points.add(len(hull) - 1)
+    for sp_pt, (x, y) in zip(sp.points, hull):
+        sp_pt.co = (x - trunk_c.x, y - trunk_c.y, 0, 1)
+    sp.use_cyclic_u = True
+    ob = bpy.data.objects.new(name, cu)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.data.materials.append(mat)
+    ob.location = (trunk_c.x, trunk_c.y, z)
+    ob.rotation_euler = (math.radians(rng.uniform(-6, 6)), math.radians(rng.uniform(-6, 6)), 0)
+    for o in bpy.context.selected_objects:
+        o.select_set(False)
+    bpy.context.view_layer.objects.active = ob
+    ob.select_set(True)
+    bpy.ops.object.convert(target="MESH")
+    ob = bpy.context.object
+    sol = ob.modifiers.new("thick", "SOLIDIFY")
+    sol.thickness = 0.0007 / unit
+    return ob
+
+
+def add_wraps(post, z, radius, turns, unit):
+    """Helix of `turns` turns of wire around the post at height z (points)."""
+    m = radius * 1.2
+    base = post_section(post, z, m, 6)
+    n = int(len(base) * turns)
+    pitch = radius * 2.4
+    return [Vector((base[i % len(base)].x, base[i % len(base)].y, z + pitch * i / len(base))) for i in range(n + 1)]
 
 
 def rows_of(trees, unit):
@@ -223,10 +386,14 @@ def main(argv):
     for r, row in enumerate(rows):
         side = rng.choice((-1, 1))  # posts on the same side of every tree in a row
         tops = []
+        posts = []
+        trunks = []
+        w_across, w_along = a.post_size
         for t in row:
-            base = t.matrix_world.translation.copy()
-            base.z = 0
-            base += d_along * (side * a.post_offset / unit)
+            tc, tr = trunk_centre_radius(t, unit)
+            trunks.append((t, tc, tr))
+            off = a.post_offset / unit if a.post_offset >= 0 else tr + (w_along / 2 + rng.uniform(0.0, 0.006)) / unit
+            base = tc + d_along * (side * off)
             post = add_post(f"Post_{post_id:02d}", base, post_h / unit, a.post_size, along, unit,
                             wood_material(f"post_wood_{post_id:02d}", rng, unit), rng)
             post["post_id"] = post_id
@@ -235,6 +402,7 @@ def main(argv):
                 c.objects.unlink(post)
             coll.objects.link(post)
             tops.append(base)
+            posts.append(post)
             post_id += 1
         # Wires run on the far side of the posts (the side away from the row centre line).
         face = d_across * ((a.post_size[0] / 2 + a.wire_diameter / 2) / unit)
@@ -243,17 +411,67 @@ def main(argv):
             if h > post_h:
                 print(f"  wire {label} at {h} m is above the posts ({post_h:.2f} m): clamped")
                 h = post_h - 0.05
-            pts = [b + face + Vector((0, 0, h / unit)) for b in tops]
+            # contact on the far face of each (leaning) post at the wire height
+            pts = []
+            for post in posts:
+                sec = post_section(post, h / unit, 0.0, 1)
+                c = sum(sec, Vector()) / len(sec)
+                pts.append(Vector((c.x, c.y, h / unit)) + face)
             pts = [pts[0] - d_along * (a.extend / unit)] + pts + [pts[-1] + d_along * (a.extend / unit)]
             galv = rng.random() < a.galvanised
-            w = add_wire(f"Wire_{label}_{r:02d}", pts, a.wire_diameter / 2 / unit, a.sag, unit,
-                         wire_material(f"wire_{label}_{r:02d}", rng, galv))
+            wmat = wire_material(f"wire_{label}_{r:02d}", rng, galv)
+            w = add_wire(f"Wire_{label}_{r:02d}", pts, a.wire_diameter / 2 / unit, a.sag, unit, wmat)
+            # tie the wire around every post: 1-2 turns, merged into the wire mesh
+            hx, hy = ((w_along / 2, w_across / 2) if along == 0 else (w_across / 2, w_along / 2))
+            wraps = []
+            for post in posts:
+                turns = rng.uniform(*a.wraps)
+                hp = add_wraps(post, h / unit - a.wire_diameter / unit, a.wire_diameter / 2 / unit, turns, unit)
+                wraps.append(curve_object(f"{w.name}_tie", hp, bevel=a.wire_diameter / 2 / unit, mat=wmat))
+            for o in bpy.context.selected_objects:
+                o.select_set(False)
+            for o in wraps:
+                o.select_set(True)
+            w.select_set(True)
+            bpy.context.view_layer.objects.active = w
+            bpy.ops.object.join()
+            w = bpy.context.object
             w["wire_id"] = 2 * r + k
             w["height_m"] = h
             for c in w.users_collection:
                 c.objects.unlink(w)
             coll.objects.link(w)
-            print(f"  row {r}: Wire_{label}_{r:02d} at {h:.2f} m, {'galvanised' if galv else 'dark'}")
+            print(f"  row {r}: Wire_{label}_{r:02d} at {h:.2f} m, {'galvanised' if galv else 'dark'}, tied around {len(tops)} posts")
+        # yellow ties holding trunk and post together (background in the real labels)
+        hx, hy = ((w_along / 2, w_across / 2) if along == 0 else (w_across / 2, w_along / 2))
+        n_band = 0
+        for (t, tc, tr), post in zip(trunks, posts):
+            k = rng.randint(*a.bands)
+            zs = sorted(rng.uniform(0.3, max(0.5, post_h - 0.25)) for _ in range(k))
+            for i, z in enumerate(zs):
+                bm = plain_material(f"tie_{t.name}_{i}", (0.80, 0.66, 0.10), rng.uniform(0.45, 0.7), rng)
+                band = add_band(f"Tie_{t.name}_{i}", tc, tr, post, z / unit, unit, bm, rng)
+                for c in band.users_collection:
+                    c.objects.unlink(band)
+                coll.objects.link(band)
+                n_band += 1
+        # irrigation pipe along the posts, on the side away from the wires
+        if rng.random() < a.pipe:
+            zp = rng.uniform(0.35, 0.6)
+            rp = rng.uniform(0.008, 0.010)
+            off = d_across * (-(a.post_size[0] / 2 + rp) / unit)
+            ppts = [b + off + Vector((0, 0, zp / unit)) for b in tops]
+            ppts = [ppts[0] - d_along * (a.extend / unit)] + ppts + [ppts[-1] + d_along * (a.extend / unit)]
+            pm = plain_material(f"pipe_{r:02d}", (0.018, 0.018, 0.02), rng.uniform(0.3, 0.5), rng, spec=0.6)
+            pipe = add_wire(f"IrrigationPipe_{r:02d}", ppts, rp / unit, 0.02, unit, pm)
+            for key in ("semantic", "centerline", "radius"):
+                if key in pipe:
+                    del pipe[key]
+            for c in pipe.users_collection:
+                c.objects.unlink(pipe)
+            coll.objects.link(pipe)
+            print(f"  row {r}: irrigation pipe at {zp:.2f} m, {2 * rp * 1000:.0f} mm")
+        print(f"  row {r}: {n_band} yellow ties")
     bpy.ops.wm.save_as_mainfile(filepath=str(Path(a.out).resolve()), compress=False)
     print("saved", a.out)
 
