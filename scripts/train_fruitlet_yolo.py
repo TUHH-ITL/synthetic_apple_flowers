@@ -6,7 +6,7 @@ Data (Ultralytics layout, from scripts/coco_to_yolo_seg.py):
   data/processed/yolo/fruitlet_<name>    synthetic renders (add_fruitlets.py + generate_dataset.py
                                          --target fruitlet), train/val split
 
-Runs (each writes OUT/train/weights/best.pt and OUT/test_fem/metrics.json):
+Runs (each writes OUT/train/weights/best.pt, OUT/test_fem/metrics.json and OUT/test_cmu/metrics.json):
   train  --data fruitlet_fem | fruitlet_<name>  --model yolo11m-seg.pt | W.pt
 Scoring is scripts/eval_yolo_coco.py on data/fruitlet_fem/coco/test_sam3.json, so the numbers
 are pycocotools segm/bbox AP (max 100 detections).
@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 YDATA = ROOT / "data/processed/yolo"
 FEM_TEST = ROOT / "data/fruitlet_fem/coco/test_sam3.json"
+CMU_TEST = ROOT / "data/fruitlet_cmu/coco/test_labelled.json"  # 132 labelled 1440x1080 frames, masks not exhaustive
 
 
 def data_yaml(name, out):
@@ -43,6 +44,7 @@ def main():
     ap.add_argument("--hours", type=float, default=1.0)
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--test-imgsz", type=int, default=640, help="FEM images are 640x480")
+    ap.add_argument("--cmu-imgsz", type=int, default=1440, help="CMU frames are 1440x1080")
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
     assert os.environ.get("YOLO_AUTOINSTALL") == "False", "set YOLO_AUTOINSTALL=False"
@@ -56,6 +58,10 @@ def main():
                             close_mosaic=5, patience=0, plots=False)
     rc = subprocess.call([sys.executable, str(ROOT / "scripts/eval_yolo_coco.py"), str(best), str(FEM_TEST),
                           str(ROOT / "data/fruitlet_fem"), str(a.out / "test_fem"), "--imgsz", str(a.test_imgsz)])
+    if CMU_TEST.exists():  # second real set, other camera: compare by recall (AR100/R50), AP is biased low
+        rc |= subprocess.call([sys.executable, str(ROOT / "scripts/eval_yolo_coco.py"), str(best), str(CMU_TEST),
+                               str(ROOT / "data/fruitlet_cmu/mask_rcnn/bb_seg_images"), str(a.out / "test_cmu"),
+                               "--imgsz", str(a.cmu_imgsz)])
     sys.exit(rc)
 
 

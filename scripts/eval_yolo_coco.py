@@ -58,7 +58,7 @@ def main():
     metrics = {}
     for iou in ("segm", "bbox"):
         if not res:
-            metrics[iou] = {k: 0.0 for k in KEYS}
+            metrics[iou] = {k: 0.0 for k in KEYS + ["AR100", "R50"]}
             continue
         dt = gt.loadRes(res)
         ev = COCOeval(gt, dt, iou)
@@ -67,6 +67,9 @@ def main():
             ev.accumulate()
         ev.summarize()
         metrics[iou] = {k: float(v) * 100 for k, v in zip(KEYS, ev.stats[:6])}
+        # recall ignores false positives, so it stays meaningful on non-exhaustive labels
+        metrics[iou]["AR100"] = float(ev.stats[8]) * 100
+        metrics[iou]["R50"] = float(ev.eval["recall"][0, :, 0, -1].mean()) * 100
     json.dump(metrics, open(out / "metrics.json", "w"), indent=1)
     print(json.dumps({k: round(v["AP"], 2) for k, v in metrics.items()}))
 
