@@ -7,8 +7,11 @@ AppleTree_*) becomes a fruitlet cluster at the same spurs:
   flowers), the king almost always among them;
 - one growth stage per scene (--stage-mm), king 10-30% larger than the sides,
   sides spread +-25%, a few stragglers much smaller (they would drop next);
-- fruitlets droop with size: the body axis turns from the flower's facing
-  direction towards hanging down, by up to --droop-deg at 25 mm.
+- fruitlets droop with size: the stalk turns about its spur end from the
+  flower's stalk direction towards hanging down, by up to --droop-deg at 25 mm;
+- every fruitlet stalk starts at the spur point of its flower's pedicel (the
+  cluster's shared attachment on the branch) and has the flower's stalk length,
+  so stalks meet at the spur and touch the branch.
 
 Fruitlet meshes come from assets/fruitlet/fruitlets.blend (scripts/build_fruitlets.py),
 linked as data (no mesh copies), nearest stage variant scaled to the target
@@ -61,6 +64,39 @@ def clusters_of_scene():
     return groups
 
 
+def spur_point(flower):
+    """World point where the flower's pedicel meets the spur, and the pedicel length.
+
+    The cluster generator builds each flower with its pedicel running straight
+    along the empty's local -Z from the receptacle (origin) to the shared
+    attachment point, so that point is the pedicel vertex with the lowest local z.
+    """
+    inv = flower.matrix_world.inverted()
+    low = None
+    for c in flower.children_recursive:
+        if c.type != "MESH" or "pedicel" not in c.name.lower():
+            continue
+        m = inv @ c.matrix_world
+        for v in c.data.vertices:
+            p = m @ v.co
+            if low is None or p.z < low.z:
+                low = p
+    if low is None:
+        return None, None
+    a = flower.matrix_world @ Vector((0.0, 0.0, low.z))
+    return a, (a - flower.matrix_world.translation).length
+
+
+def lib_stalk(variant):
+    """Bottom end of a library fruitlet's pedicel, in its root frame (stalk joint at the origin)."""
+    for c in variant.children:
+        if c.name.endswith("_pedicel"):
+            m = c.matrix_basis
+            low = min((m @ v.co for v in c.data.vertices), key=lambda p: p.z)
+            return low
+    return Vector((0.0, 0.0, -18.0))
+
+
 def delete_tree(obj):
     for c in list(obj.children_recursive):
         bpy.data.objects.remove(c, do_unlink=True)
@@ -77,7 +113,7 @@ def droop(rot, angle):
     return Quaternion(axis.normalized(), min(angle, full)) @ rot
 
 
-def place(variant, name, parent, loc, rot, scale, coll):
+def place(variant, name, parent, loc, rot, scale, coll, stalk_z=1.0):
     root = bpy.data.objects.new(name, None)
     root.empty_display_size = variant.empty_display_size
     coll.objects.link(root)
@@ -89,6 +125,9 @@ def place(variant, name, parent, loc, rot, scale, coll):
         o.parent = root
         o.matrix_parent_inverse = Matrix.Identity(4)
         o.matrix_basis = c.matrix_basis.copy()
+        if c.name.endswith("_pedicel") and stalk_z != 1.0:
+            # stretch the stalk along the root's z so it spans joint to spur
+            o.matrix_basis = Matrix.Diagonal((1.0, 1.0, stalk_z, 1.0)) @ o.matrix_basis
     root.matrix_world = Matrix.LocRotScale(loc, rot, Vector((scale,) * 3))
     # keep the world pose while parenting to the tree
     mw = root.matrix_world.copy()
@@ -122,7 +161,14 @@ def main(argv):
             continue
         tree = bpy.data.objects[tree_name]
         stage_mm = tree_stage.setdefault(tree_name, rng.uniform(lo, hi))
-        poses = [(o.matrix_world.decompose(), king) for o, king in members]
+        poses = []
+        for o, king in members:
+            spur, stalk = spur_point(o)
+            if spur is None:  # no pedicel mesh: assume a 20 mm stalk behind the head
+                z = o.matrix_world.to_quaternion() @ Vector((0, 0, 1))
+                stalk = 20.0 * o.matrix_world.to_scale().x
+                spur = o.matrix_world.translation - z * stalk
+            poses.append((o.matrix_world.decompose(), king, spur, stalk))
         n_fl += len(members)
         for o, _ in members:
             delete_tree(o)
@@ -132,7 +178,7 @@ def main(argv):
         n = min(len(poses), rng.randint(kmin, kmax))
         keep_king = bool(kings) and rng.random() < 0.95
         chosen = (kings[:1] if keep_king else []) + sides[: n - (1 if keep_king else 0)]
-        for (loc, rot, sc), king in chosen:
+        for (loc, rot, sc), king, spur, stalk in chosen:
             d = stage_mm * (rng.uniform(1.1, 1.3) if king else rng.uniform(0.75, 1.25))
             if not king and rng.random() < 0.12:
                 d *= rng.uniform(0.45, 0.65)  # straggler about to drop
@@ -143,7 +189,13 @@ def main(argv):
             ang = math.radians(a.droop_deg) * grown * rng.uniform(0.6, 1.2)
             r = droop(rot, ang) @ Quaternion(Vector((0, 0, 1)), rng.uniform(0, 2 * math.pi))
             name = f"Fruitlet_C{idx:02d}_{'K' if king else 'S'}"
-            root = place(var, name, tree, loc, r, d / stage, coll)
+            s = d / stage
+            low = lib_stalk(var)
+            kz = stalk / max(s * -low.z, 1e-6)  # library stalk scaled with the body -> flower stalk length
+            end = Vector((low.x, low.y, low.z * kz))
+            # put the stalk's spur end exactly on the flower's spur point
+            root_loc = spur - r @ (end * s)
+            root = place(var, name, tree, root_loc, r, s, coll, stalk_z=kz)
             root["diameter_mm"] = round(d, 2)
             root["cluster"] = idx
             root["is_king"] = int(king)
