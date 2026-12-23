@@ -1,5 +1,5 @@
 #!/bin/bash
-# Fruitlet scene: the tree A/B scan orchard (2 scan trees, 70 clusters each, leaf rosettes)
+# Fruitlet scene: the scan orchard with spurs (results/spurs/build_spur_orchard.sh; 2 scan trees, 70 clusters, leaf rosettes)
 # with fruitlet clusters (stage drawn per tree) and posts + wires.
 cd /home/workstation/oskar/synthetic_apple_flowers
 export CUDA_VISIBLE_DEVICES=
@@ -8,7 +8,8 @@ D=results/fruitlet
 S=${1:-61}
 STAGE=${2:-6,18}
 date
-nice -n 10 $B -b results/tree_ab/orchard_scan.blend --python scripts/add_fruitlets.py -- \
+BASE=${BASE:-results/spurs/orchard_scan_spur.blend}
+nice -n 10 $B -b $BASE --python scripts/add_fruitlets.py -- \
   --out $D/orchard_fr_s${S}_tmp.blend --stage-mm $STAGE --seed $S > $D/fruitlets_s$S.log 2>&1
 echo "fruitlets rc=$?"; grep "^fruitlets:" $D/fruitlets_s$S.log
 nice -n 10 $B -b $D/orchard_fr_s${S}_tmp.blend --python scripts/add_trellis.py -- --out $D/orchard_fr_s${S}.blend --seed $S > $D/trellis_s$S.log 2>&1

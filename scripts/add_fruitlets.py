@@ -10,8 +10,9 @@ AppleTree_*) becomes a fruitlet cluster at the same spurs:
 - stalks spread less than the blossom's pedicels: each stalk turns towards the
   cluster's mean stalk direction, keeping --spread (a,b: drawn per cluster) of
   its angle from it;
-- fruitlets droop with size: the stalk turns about its spur end from the
-  flower's stalk direction towards hanging down, by up to --droop-deg at 25 mm;
+- fruitlets stand upright until ~15 mm, then droop with size: the stalk turns
+  about its spur end towards hanging down, by up to --droop-deg at 30 mm;
+  stragglers (small, about to drop) hang 60-110 deg on limp stalks;
 - every fruitlet stalk starts at the spur point of its flower's pedicel (the
   cluster's shared attachment on the branch) and has the flower's stalk length,
   so stalks meet at the spur and touch the branch.
@@ -196,13 +197,17 @@ def main(argv):
             if axis.length > 1e-6:
                 rot = Quaternion(axis.normalized(), z.angle(mean) * (1.0 - keep_spread)) @ rot
             d = stage_mm * (rng.uniform(1.1, 1.3) if king else rng.uniform(0.75, 1.25))
-            if not king and rng.random() < 0.12:
-                d *= rng.uniform(0.45, 0.65)  # straggler about to drop
+            straggler = not king and rng.random() < 0.12
+            if straggler:
+                d *= rng.uniform(0.45, 0.65)  # yellowing, about to drop: hangs on a limp stalk
             d = max(d, 3.0)
             stage = min(stages, key=lambda s: abs(math.log(s / d)))
             var = rng.choice(variants[stage])
-            grown = min(max((d - 4.0) / 21.0, 0.0), 1.0)
+            # fruitlets stand on stiff stalks until ~15 mm and only then start to hang
+            grown = min(max((d - 15.0) / 15.0, 0.0), 1.0)
             ang = math.radians(a.droop_deg) * grown * rng.uniform(0.6, 1.2)
+            if straggler:
+                ang = math.radians(rng.uniform(60.0, 110.0))
             r = droop(rot, ang) @ Quaternion(Vector((0, 0, 1)), rng.uniform(0, 2 * math.pi))
             name = f"Fruitlet_C{idx:02d}_{'K' if king else 'S'}"
             s = d / stage
