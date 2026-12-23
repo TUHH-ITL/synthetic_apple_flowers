@@ -464,6 +464,12 @@ def main(argv):
             ppts = [ppts[0] - d_along * (a.extend / unit)] + ppts + [ppts[-1] + d_along * (a.extend / unit)]
             pm = plain_material(f"pipe_{r:02d}", (0.018, 0.018, 0.02), rng.uniform(0.3, 0.5), rng, spec=0.6)
             pipe = add_wire(f"IrrigationPipe_{r:02d}", ppts, rp / unit, 0.02, unit, pm)
+            # no "semantic": background in the 2D masks (as in the real labels); the Isaac
+            # export still builds it, with colliders, from trellis_part / pipe_centerline
+            pipe["trellis_part"] = "pipe"
+            pipe["pipe_centerline"] = pipe["centerline"]
+            pipe["pipe_radius"] = pipe["radius"]
+            pipe["height_m"] = zp
             for key in ("semantic", "centerline", "radius"):
                 if key in pipe:
                     del pipe[key]

@@ -681,6 +681,8 @@ def export_trellis(out, frame, args):
     """trellis.usdc: posts and wires from add_trellis.py, in orchard metres. Returns README info."""
     posts = sorted((o for o in bpy.data.objects if o.get("semantic") == "post"), key=lambda o: o.name)
     wires = sorted((o for o in bpy.data.objects if o.get("semantic") == "wire"), key=lambda o: o.name)
+    # irrigation pipes: background in the 2D masks, but solid, so exported with colliders and class "pipe"
+    pipes = sorted((o for o in bpy.data.objects if o.get("trellis_part") == "pipe"), key=lambda o: o.name)
     if not posts and not wires:
         return None
     stage = Usd.Stage.CreateNew(str(out / "trellis.usdc"))
@@ -688,7 +690,7 @@ def export_trellis(out, frame, args):
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     root = UsdGeom.Xform.Define(stage, "/Trellis")
     stage.SetDefaultPrim(root.GetPrim())
-    info = {"posts": [], "wires": []}
+    info = {"posts": [], "wires": [], "pipes": []}
     for p in posts:
         arr = transform(mesh_arrays(p), Matrix.Scale(MM, 4))  # post-local metres
         arr["uv"] = box_uv(arr, 0.35)
@@ -710,7 +712,9 @@ def export_trellis(out, frame, args):
         base = m @ Vector((float((lo[0] + hi[0]) / 2), float((lo[1] + hi[1]) / 2), float(lo[2])))
         info["posts"].append({"name": p.name, "x": round(base.x, 3), "y": round(base.y, 3),
                               "height_m": round(float(hi[2] - lo[2]), 3), "tree": p.get("tree")})
-    for w in wires:
+    for w in wires + pipes:
+        is_pipe = w in pipes
+        label = "pipe" if is_pipe else "wire"
         to_orchard = frame @ Matrix.Scale(MM, 4) @ w.matrix_world
         arr = transform(mesh_arrays(w), to_orchard)
         colour, metal, rough = principled_values(w.active_material)
@@ -718,9 +722,9 @@ def export_trellis(out, frame, args):
         mats = Materials(stage, f"/Trellis/{w.name}", out)
         mat = mats.make(w.active_material.name.split(".")[0] if w.active_material else "wire",
                         color=colour, rough_value=rough, metallic=metal)
-        semantic(xf.GetPrim(), "wire")
-        write_mesh(stage, f"/Trellis/{w.name}/visual", arr, mat, "wire")
-        pts = np.array(list(w["centerline"]), float).reshape(-1, 3)
+        semantic(xf.GetPrim(), label)
+        write_mesh(stage, f"/Trellis/{w.name}/visual", arr, mat, label)
+        pts = np.array(list(w["pipe_centerline" if is_pipe else "centerline"]), float).reshape(-1, 3)
         a = np.array(to_orchard, float)
         pts = pts @ a[:3, :3].T + a[:3, 3]
         segs = capsules(pts, args.wire_segment)
@@ -729,19 +733,19 @@ def export_trellis(out, frame, args):
             length = float(np.linalg.norm(d))
             cap = UsdGeom.Capsule.Define(stage, f"/Trellis/{w.name}/collider_{k:03d}")
             cap.CreateAxisAttr(UsdGeom.Tokens.z)
-            cap.CreateRadiusAttr(args.wire_collider_radius)
+            cap.CreateRadiusAttr(float(w["pipe_radius"]) * MM if is_pipe else args.wire_collider_radius)
             cap.CreateHeightAttr(length)
             rot = Vector((0, 0, 1)).rotation_difference(Vector(d.tolist()) / max(length, 1e-9))
             m = Matrix.Translation(Vector(((p0 + p1) / 2).tolist())) @ rot.to_matrix().to_4x4()
             cap.AddTransformOp().Set(gf(m))
             cap.CreatePurposeAttr(UsdGeom.Tokens.guide)
             UsdPhysics.CollisionAPI.Apply(cap.GetPrim())
-        info["wires"].append({"name": w.name, "height_m": round(float(w.get("height_m", 0)), 3),
+        info["pipes" if is_pipe else "wires"].append({"name": w.name, "height_m": round(float(w.get("height_m", 0)), 3),
                               "length_m": round(float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum()), 2),
                               "capsules": len(segs), "longest_capsule_m": round(max(float(np.linalg.norm(b - a))
                                                                                     for a, b in segs), 3)})
     stage.GetRootLayer().Save()
-    print(f"wrote trellis.usdc: {len(posts)} posts, {len(wires)} wires", flush=True)
+    print(f"wrote trellis.usdc: {len(posts)} posts, {len(wires)} wires, {len(pipes)} pipes", flush=True)
     return info
 
 
@@ -756,7 +760,7 @@ def write_docs(out, placements, heights, trellis, args):
         "metersPerUnit": 1.0, "upAxis": "Z", "rows_along": "+Y",
         "row_spacing_m": args.row_spacing_mm * MM, "tree_spacing_m": args.tree_spacing_mm * MM,
         "trees": trees, "trellis": trellis, "pollinator_trees": [],
-        "semantics": ["flower", "fruitlet", "leaf", "wood", "wood_trunk", "wood_thick", "wood_twig", "post", "wire", "ground"],
+        "semantics": ["flower", "fruitlet", "leaf", "wood", "wood_trunk", "wood_thick", "wood_twig", "post", "wire", "pipe", "ground"],
         "colliders": {"tree_trunk": "mesh (meshSimplification)", "tree_branches_thick": "mesh (meshSimplification)",
                       "post": "box = post bounding box", "wire": f"capsules r={args.wire_collider_radius} m, "
                       f"<= {args.wire_segment} m", "ground": "mesh"},
