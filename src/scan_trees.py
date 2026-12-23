@@ -16,6 +16,7 @@ All randomness comes from the rng passed in, so the global random state the
 flower library and cluster builder use is untouched by the tree choice.
 """
 import math
+import os
 from pathlib import Path
 
 import bpy
@@ -193,9 +194,21 @@ def build_mesh(name, pos, rad, parent):
 # --- spur sites and leaf anchors --------------------------------------------
 
 def spur_sites(pos, rad, parent, n, rng):
-    """Up to n cluster sites on spur wood, as create_realistic_cluster expects them."""
+    """Up to n cluster sites on spur wood, as create_realistic_cluster expects them.
+
+    With SCAN_CLUSTERS_PER_M="a,b" in the environment, n is ignored: the tree gets
+    uniform(a, b) clusters per metre of its spur wood instead (reference: about 6-8
+    per metre on a cropping branch), so big scans carry more clusters than small
+    ones instead of every tree the same count.
+    """
     cand = [i for i in range(len(pos)) if parent[i] >= 0
             and SPUR_RADIUS_MM[0] <= rad[i] <= SPUR_RADIUS_MM[1] and pos[i, 2] >= MIN_SPUR_HEIGHT_MM]
+    per_m = os.environ.get("SCAN_CLUSTERS_PER_M")
+    if per_m:
+        lo, hi = (float(x) for x in (per_m + "," + per_m).split(",")[:2])
+        wood_m = sum(float(np.linalg.norm(pos[i] - pos[parent[i]])) for i in cand) / 1000.0
+        n = max(1, round(rng.uniform(lo, hi) * wood_m))
+        print(f"  spur wood {wood_m:.1f} m -> {n} clusters ({n / max(wood_m, 1e-6):.1f}/m)")
     rng.shuffle(cand)
     chosen = []
     # a small tree runs out of room at the full spacing; fill up at half of it
