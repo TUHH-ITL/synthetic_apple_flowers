@@ -450,7 +450,7 @@ def main(argv):
             zs = sorted(rng.uniform(0.3, max(0.5, post_h - 0.25)) for _ in range(k))
             for i, z in enumerate(zs):
                 bm = plain_material(f"tie_{t.name}_{i}", (0.80, 0.66, 0.10), rng.uniform(0.45, 0.7), rng)
-                band = add_band(f"Tie_{t.name}_{i}", tc, tr, post, z / unit, unit, bm, rng)
+                band = add_band(f"Tie_{t.name.replace('AppleTree_', 'T')}_{i}", tc, tr, post, z / unit, unit, bm, rng)
                 for c in band.users_collection:
                     c.objects.unlink(band)
                 coll.objects.link(band)
