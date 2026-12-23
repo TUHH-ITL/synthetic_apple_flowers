@@ -232,7 +232,29 @@ def spur_sites(pos, rad, parent, n, rng):
             "direction": (out * 0.75 + Vector((0, 0, 0.35))).normalized(),
             "branch_level": float(pos[i, 2] / top),
         })
+    set_tree_bud_share(rng)
     return sites
+
+
+def set_tree_bud_share(rng):
+    """With SCAN_BUD_SHARE="a,b", give this tree its own secondary-flower bud odds.
+
+    Real trees in one row are at different stages (sunny side, vigour, age), so
+    one tree can be mostly buds while its neighbour is in full bloom. Draws
+    uniform(a, b) from the tree's own rng after the sites are chosen, so the
+    sites are the same with or without it, and sets the module-level weights
+    the clusters of this tree are then built with.
+    """
+    share = os.environ.get("SCAN_BUD_SHARE")
+    if not share:
+        return None
+    from src.cluster_generator import set_secondary_bud_weight
+
+    lo, hi = (float(x) for x in (share + "," + share).split(",")[:2])
+    w = rng.uniform(lo, hi)
+    set_secondary_bud_weight(w)
+    print(f"  bud weight {w:.2f}")
+    return w
 
 
 def leaf_anchors(pos, rad, parent, rng):
