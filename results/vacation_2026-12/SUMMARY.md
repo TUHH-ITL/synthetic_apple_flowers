@@ -67,3 +67,28 @@ Brief: PROMPTS.md (first block) + INPUTS.md. Visuals per day in `visuals/<date>/
 **Next**
 - sf93_001 SegFormer obstacle metrics + ONNX; sf94 fruitlet render/train; YOLO folds 1/2 then package best model.
 - sf95 realism arm vs scan arm (needs ≥ 1 AP to be clear of noise).
+
+## 2026-12-24
+**Models**
+- YOLO k-fold, checkpoint leak found and fixed: the fold val split is the fold's test frames, so Ultralytics' best.pt was picked on test (2.5-10 AP optimistic). Re-scored last.pt, mix4 start, mean of 3 folds, YOLO vs Mask R-CNN: 1f_a 18.5 vs 23.2, 3f 30.5 vs 34.4, all 34.6 vs 36.5. YOLO trails by 2-5 AP but stays the Orin path (Mask R-CNN does not build in TensorRT). Yesterday's "YOLO matches Mask R-CNN" is withdrawn. Table: yolo_kfold.md (12668a0); finetune now scores last.pt.
+- Fold 2 YOLO (sf92_012) done; COCO-start folds 1/2 (sf92_013/014) running/queued; deployment YOLO on all 15 real frames (sf92_015, 569df9b) queued, then ONNX package.
+- Obstacle SegFormer-B2 v1 delivered as ONNX (FP32+FP16; 1920x1200 and 1280x800 input with camera-res labels, 13cdb27). Real IoU wood 0.81 / post 0.86 / wire 0.87. Orin operating point 1280x800 FP16, 61 ms alone, ~2 Hz next to YOLO + depth; oskar_mapping adopted it (orin_benchmarks.md).
+
+**Fruitlets**
+- sf94_000 fruitlet render: OOM-killed at 99.7 GB on the first frame (every fruitlet part evaluates its own pubescence hair, ~50 MB each). New generate_dataset flags (uncommitted file): --hair-max-dist (hair only near camera, per pose), --hair-children. Rendered with 0.4 m / 0 children: 240 images, 27,194 fruitlets, 3.5 h.
+- Near clip was 100 mm: branches closer than 10 cm rendered as black hollow disks (also in older obstacle renders) and whole near clusters vanished. New --clip-start (default unchanged, so the sf95 comparison is clean); fruitlet render used 5 mm.
+- The bproc COCO writer held the render at 63 GB RSS at the end (over my 45 GB budget; 33 GB stayed free). Large renders go in 10-pose chunks (sf95 already does).
+- sf94_001 fruitlet YOLO: synthetic pretrain done, then failed on a relative Ultralytics project path (4a99186); requeued, FEM fine-tunes + FEM/CMU scores next.
+
+**Isaac**
+- Package v1.1 with irrigation pipes (add_isaac_pipes.py, 5a63d16): /home/workstation/oskar_assets/v1_1. oskar_mapping scan06 on v1.1: 0 contacts, recall 54.8 %, precision 92.7 %, error 1.6 cm; pipe blocks ~5 low candidates. v1.1 accepted.
+
+**Uncommitted, per user**
+- generate_dataset.py: young-wood hook (variable clash fixed), --rosette-leaf-dr (leaf DR reaches the atlas leaves of scan-tree orchards), --hair-max-dist, --hair-children, --clip-start.
+
+**Infra**
+- Disk 280 GB free at 20:22. GPU0: sf92_013 running, 3 queued (~6.5 h).
+
+**Next**
+- Fruitlet scores (sf94_001); YOLO COCO folds; deployment YOLO -> ONNX for the Orin.
+- sf95 realism arm (80 GB) once the queue thins, after pinging oskar_mapping.
