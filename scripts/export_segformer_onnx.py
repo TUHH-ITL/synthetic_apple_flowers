@@ -19,13 +19,14 @@ from transformers import SegformerForSemanticSegmentation
 
 
 class LabelMap(torch.nn.Module):
-    def __init__(self, model, dtype=torch.uint8):
+    def __init__(self, model, dtype=torch.uint8, out_size=None):
         super().__init__()
-        self.model, self.dtype = model, dtype
+        self.model, self.dtype, self.out_size = model, dtype, out_size
 
     def forward(self, x):
         logits = self.model(pixel_values=x).logits
-        logits = F.interpolate(logits, size=x.shape[-2:], mode="bilinear", align_corners=False)
+        size = self.out_size or x.shape[-2:]
+        logits = F.interpolate(logits, size=size, mode="bilinear", align_corners=False)
         return logits.argmax(1).to(self.dtype)
 
 
@@ -34,11 +35,15 @@ def main():
     ap.add_argument("weights")
     ap.add_argument("out")
     ap.add_argument("--size", type=int, nargs=2, default=[1920, 1200], metavar=("W", "H"))
+    ap.add_argument("--label-size", type=int, nargs=2, metavar=("W", "H"),
+                    help="label map size if not the input size, e.g. 1920 1200 for a 1280x800 input: "
+                         "the logits are upsampled to the camera frame inside the graph")
     ap.add_argument("--opset", type=int, default=17)
     ap.add_argument("--out-dtype", choices=["uint8", "int64"], default="uint8")
     a = ap.parse_args()
     w, h = a.size
-    model = LabelMap(SegformerForSemanticSegmentation.from_pretrained(a.weights).eval(), getattr(torch, a.out_dtype))
+    model = LabelMap(SegformerForSemanticSegmentation.from_pretrained(a.weights).eval(), getattr(torch, a.out_dtype),
+                     tuple(a.label_size[::-1]) if a.label_size else None)
     x = torch.randn(1, 3, h, w)
     with torch.no_grad():
         ref = model(x).numpy()
@@ -48,7 +53,7 @@ def main():
     sess = ort.InferenceSession(a.out, providers=["CPUExecutionProvider"])
     t = time.time()
     got = sess.run(None, {"image": x.numpy()})[0]
-    print(f"{a.out}: {w}x{h}, label agreement {np.mean(got == ref):.5f}, onnxruntime CPU {time.time() - t:.1f}s")
+    print(f"{a.out}: {w}x{h} -> labels {got.shape}, label agreement {np.mean(got == ref):.5f}, onnxruntime CPU {time.time() - t:.1f}s")
 
 
 if __name__ == "__main__":
