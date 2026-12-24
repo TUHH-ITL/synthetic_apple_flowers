@@ -50,6 +50,11 @@ def main():
                 if src.exists():
                     (out / "distance").mkdir(exist_ok=True)
                     shutil.copy2(src, out / "distance" / f"{frame:06d}{suffix}")
+            for masks in ("wood_masks", "obstacle_masks"):  # --wood-masks / --obstacle-masks, named by tile
+                src = chunk / masks / f"{Path(image['file_name']).stem}.png"
+                if src.exists():
+                    (out / masks).mkdir(exist_ok=True)
+                    shutil.copy2(src, out / masks / name)
             remap[image["id"]] = frame
             merged["images"].append({**image, "id": frame, "file_name": f"images/{name}"})
             frame += 1
