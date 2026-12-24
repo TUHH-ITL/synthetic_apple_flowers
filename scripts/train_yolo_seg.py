@@ -65,9 +65,13 @@ def main():
         best = train(a.model, YDATA / f"{a.data}.yaml", out / "train", a.epochs or 40, a.imgsz, a.batch, a.hours, a.seed)
         res = {f"fold{f}": score(best, f, out / f"test_fold{f}", a.imgsz) for f in range(3)}
     elif a.mode == "finetune":
-        best = train(a.model, YDATA / f"fold{a.fold}_{a.subset}.yaml", out / "train", a.epochs or EPOCHS[a.subset],
-                     a.imgsz, a.batch, a.hours, a.seed)
-        res = {f"fold{a.fold}": score(best, a.fold, out / "test_real_test_interior", a.imgsz)}
+        train(a.model, YDATA / f"fold{a.fold}_{a.subset}.yaml", out / "train", a.epochs or EPOCHS[a.subset],
+              a.imgsz, a.batch, a.hours, a.seed)
+        # The fold yamls' val split is the fold's test frames, so best.pt is picked on the test set
+        # (2.5-10 AP optimistic, results/vacation_2026-12/yolo_kfold.md). Score the final weights,
+        # as the Detectron2 runs do with model_final.pth.
+        last = out / "train/weights/last.pt"
+        res = {f"fold{a.fold}": score(last, a.fold, out / "test_real_test_interior", a.imgsz)}
     else:
         res = {f"fold{a.fold}": score(a.model, a.fold, out / "test_real_test_interior", a.imgsz)}
     json.dump(res, open(out / "summary.json", "w"), indent=1)
