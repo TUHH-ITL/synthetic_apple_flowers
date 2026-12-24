@@ -179,7 +179,7 @@ def main():
     table = ["", "| pipe | height m | diameter mm | length m | capsules |", "|---|---|---|---|---|"]
     table += [f"| {p['name']} | {p['height_m']} | {p['diameter_mm']} | {p['length_m']} | {p['capsules']} |" for p in info]
     readme = readme.replace("\nPollinator trees:", "\n".join(table) + "\n\nPollinator trees:", 1)
-    readme = readme.replace("and wires (capsules);", "wires and irrigation pipes (capsules);")
+    readme = readme.replace("posts (box) and wires (capsules);", "posts (box), wires and irrigation pipes (capsules);")
     (a.out / "README.md").write_text(readme)
     print(f"wrote {a.out}: {len(info)} pipes, {man['package_mb']} MB", flush=True)
 
