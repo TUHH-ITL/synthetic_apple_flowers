@@ -10,6 +10,7 @@ the Detectron2 numbers. Run with the Ultralytics env and YOLO_AUTOINSTALL=False.
 
     python scripts/train_yolo_seg.py pretrain --model yolo11m-seg.pt --data mix4 --out results/yolo_kfold/mix4_yolo11m
     python scripts/train_yolo_seg.py finetune --model W.pt --fold 0 --subset train_3f --out results/yolo_kfold/...
+    python scripts/train_yolo_seg.py finetune --model W.pt --data real_all --out results/yolo_kfold/deploy_...  # no fold: no scoring
 """
 import argparse
 import json
@@ -64,6 +65,12 @@ def main():
     if a.mode == "pretrain":
         best = train(a.model, YDATA / f"{a.data}.yaml", out / "train", a.epochs or 40, a.imgsz, a.batch, a.hours, a.seed)
         res = {f"fold{f}": score(best, f, out / f"test_fold{f}", a.imgsz) for f in range(3)}
+    elif a.mode == "finetune" and a.fold is None:
+        # Deployment model: fine-tune on --data (e.g. real_all, every annotated frame), no held-out test.
+        train(a.model, YDATA / f"{a.data}.yaml", out / "train", a.epochs or EPOCHS["train_all"],
+              a.imgsz, a.batch, a.hours, a.seed)
+        print(json.dumps({"weights": str(out / "train/weights/last.pt")}))
+        return
     elif a.mode == "finetune":
         train(a.model, YDATA / f"fold{a.fold}_{a.subset}.yaml", out / "train", a.epochs or EPOCHS[a.subset],
               a.imgsz, a.batch, a.hours, a.seed)
