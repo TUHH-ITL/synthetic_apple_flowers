@@ -54,7 +54,7 @@ def main():
     best = a.out / "train/weights/best.pt"
     if not best.exists():
         YOLO(a.model).train(data=str(data_yaml(a.data, a.out)), epochs=a.epochs, time=a.hours, imgsz=a.imgsz,
-                            batch=a.batch, project=str(a.out), name="train", exist_ok=True, workers=6,
+                            batch=a.batch, project=str(a.out.resolve()), name="train", exist_ok=True, workers=6,
                             close_mosaic=5, patience=0, plots=False)
     rc = subprocess.call([sys.executable, str(ROOT / "scripts/eval_yolo_coco.py"), str(best), str(FEM_TEST),
                           str(ROOT / "data/fruitlet_fem"), str(a.out / "test_fem"), "--imgsz", str(a.test_imgsz)])
