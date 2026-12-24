@@ -1,0 +1,2 @@
+near_clip_fix.jpg: Same fruitlet wrist pose rendered with the camera near clip at 100 mm (old default: branches within 10 cm sliced open as black disks, the near fruitlet cluster missing) and at 5 mm (--clip-start 5). Cycles CPU test render, 2026-12-24.
+fruitlet_render_sheet.jpg: 12 of the 240 sf94_000 fruitlet wrist renders (scan-tree orchard s61, young wood, rosette leaf DR, hair within 0.4 m of the camera, near clip 5 mm); 27,194 fruitlet instances.

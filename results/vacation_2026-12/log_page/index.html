@@ -26,8 +26,19 @@ p{max-width:70ch}footer{padding:40px 16px;color:var(--mute);font-size:14px}
 <footer class="w">Source: results/vacation_2026-12/SUMMARY.md and visuals/. Images are Cycles CPU test renders.</footer>
 <script>
 {
-const status = "Latest 2026-12-23 20:30: YOLO matches Mask R-CNN on fold 0; realism orchard built, render waits for GPU; 7 jobs queued.";
+const status = "Latest 2026-12-24 20:30: YOLO k-fold re-scored fairly (trails Mask R-CNN by 2-5 AP); obstacle model on the Orin; fruitlet set rendered; 4 jobs on GPU0.";
 const days = [
+ {date:"2026-12-24", title:"Fair YOLO scores, obstacle model on the Orin, fruitlet renders",
+  points:[
+   "YOLO k-fold numbers were optimistic: the checkpoint was picked on the test frames. Scored fairly (final weights), YOLO trails Mask R-CNN by 2-5 AP (all real data 34.6 vs 36.5). It stays the Orin model because Mask R-CNN does not build in TensorRT.",
+   "Wood/post/wire SegFormer delivered as ONNX; on the Orin at 1280x800 FP16 it takes 61 ms and runs at about 2 Hz next to flower detection and depth. Real IoU wood 0.81, post 0.86, wire 0.87.",
+   "Isaac package v1.1 adds irrigation pipes; oskar_mapping's harvest scan on it had 0 collisions.",
+   "Fruitlet render first ran out of memory (fruitlet hairs, 99.7 GB); now hair only near the camera. 240 images, 27,194 fruitlets.",
+   "Branches closer than 10 cm rendered as black disks (camera near clip); fixed for new renders.",
+   "Deployment YOLO on all real frames queued, then ONNX for the Orin."],
+  imgs:[
+   ["2026-12-24/near_clip_fix.jpg","Same pose, near clip 100 mm (black disks, cluster missing) vs 5 mm."],
+   ["2026-12-24/fruitlet_render_sheet.jpg","12 of 240 fruitlet wrist renders."]]},
  {date:"2026-12-23", title:"YOLO fold 0, scene realism from real frames",
   points:[
    "YOLO11m-seg fold 0 fine-tune matches Mask R-CNN (segm AP, all real data): 33.5 vs 34.0 from mix4 pretrain, 32.0 vs 32.2 from COCO. With one field: 23.9 vs 20.5. YOLO is the Orin path.",
