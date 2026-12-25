@@ -92,3 +92,26 @@ Brief: PROMPTS.md (first block) + INPUTS.md. Visuals per day in `visuals/<date>/
 **Next**
 - Fruitlet scores (sf94_001); YOLO COCO folds; deployment YOLO -> ONNX for the Orin.
 - sf95 realism arm (80 GB) once the queue thins, after pinging oskar_mapping.
+
+## 2026-12-25
+**Models / Orin**
+- YOLO k-fold, COCO start folds 1-2 (sf92_013/014): 3-fold mean last.pt 15.2 / 29.6 / 33.8 vs Mask R-CNN 17.9 / 31.0 / 34.3 (1f_a / 3f / all). mix4 pretraining adds +3.3 / +0.9 / +0.8 AP for YOLO (Mask R-CNN +5.3 / +3.4 / +2.2). yolo_kfold.md (ed36b7c).
+- Flower deployment model flower_yolo11m_v1 (sf92_015: mix4 pretrain, all 15 real frames, last.pt) delivered to oskar_assets/models: FP32 + FP16 ONNX (FP16 needed Resize kept FP32; onnx_to_fp16.py fix 0b09f54). No held-out test; k-fold proxy 34.6 AP. On the Orin (oskar_mapping): FP16 TRT 38 ms GPU (FP32 90 ms), same detections as FP32 on 5 ZED frames; integrated as oskar_detection yolo_seg, 66-73 ms per frame end to end.
+- Decoder crop=True was not a fast path (still full-frame resizes); fixed (4c4b2b3): 300-470 ms -> 30-60 ms on CPU, mask IoU 0.99 vs full path.
+- Fruitlet: interim fruitlet_yolo11m_v0 (COCO -> FEM; FEM AP 61.3, CMU R50 66.4) delivered, FP16 checked, runs on the Orin at 38 ms. oskar_mapping found it fires on buds/flower centres in ZED blossom frames (6.4/frame).
+
+**Fruitlets (sf94_002/003)**
+- Close-up wrist render (60-250 mm, line of sight, near clip 5 mm): 200 images, 9,213 fruitlets, 3.3 h, peak ~40 GB.
+- Zero-shot still ~0 (FEM AP 1.6): labels fine, renders too bright/yellow, sparse trees on park HDRIs; the model marks leaves. Scale was not the main gap.
+- Blossom negatives (140 ZED blossom tiles, empty labels; 1d2c19c) cut blossom FPs 32 -> 0-1, but CMU recall drops 66 -> 47-55. FEM saturated at ~61 AP for all. v0 stays the fruitlet-stage default (agreed with oskar_mapping); blossom-safe recipe in fruitlet_yolo.md (42110ff).
+
+**Tree A/B**
+- Realism arm (sf95_000/001; spurs, 6-8 clusters/m, ties/pipe, young wood; no bloom ageing): 10.1 segm AP vs scan 10.6, Sapling 10.3. All arms within 0.7 AP; no gain from scene realism zero-shot (treeab.md, 62fc72e). Render took 7.5 h (> 4 h limit; oskar_mapping OK'd).
+- Bloom-ageing arm (user: only if GPU0 idle) running at prio 70: orchard rebuilt from the final realism orchard (old bloom blend was stale, deleted), sf96_000/001/002 (OK'd by oskar_mapping). Extra seeds for scan/realism (sf97) prepared in hold/.
+
+**Infra**
+- Disk 254 GB free at 20:22. GPU0: sf96_001 running, sf96_002 queued (to ~01:40).
+
+**Next**
+- Bloom arm result; seeds s43/s44 for scan vs realism.
+- Fruitlet render appearance (exposure, fruitlet/leaf colour, orchard backgrounds) before any further fruitlet render.
