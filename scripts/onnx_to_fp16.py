@@ -25,6 +25,10 @@ def main():
     a = ap.parse_args()
     m = onnx.load(a.src)
     m16 = float16.convert_float_to_float16(m, keep_io_types=True, op_block_list=a.block or None)
+    if a.block:
+        # onnxconverter_common keeps the FP16 value_info of blocked ops' outputs, which then
+        # contradicts the FP32 Cast it inserts; drop value_info and let the runtime infer it.
+        del m16.graph.value_info[:]
     onnx.save(m16, a.dst)
     inp = m.graph.input[0]
     shape = [d.dim_value for d in inp.type.tensor_type.shape.dim]
