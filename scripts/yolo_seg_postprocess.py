@@ -8,7 +8,8 @@ Graph (exported with scripts/export_yolo_seg_onnx.py, imgsz 1216x1920, opset 17)
   output output1  float32 1x32x(H/4)x(W/4) mask prototypes
 
 Result per instance, in full-resolution image coordinates: box (x0, y0, x1, y1), score, class,
-and a boolean mask of the full image (or of the box crop with crop=True).
+and a boolean mask of the full image, or with crop=True of the box only (mask[0, 0] is pixel
+(int(x0), int(y0))). crop=True is the fast path for the robot: no full-frame work per instance.
 
 On the Orin the same code runs after TensorRT inference; only `run()` changes.
 
@@ -69,6 +70,33 @@ def postprocess(out0, out1, letterbox, img_hw, conf=0.25, iou=0.7, max_det=300, 
     in_h, in_w = mh * 4, mw * 4
     h, w = img_hw
     res = []
+    if crop:
+        # Fast path: mask only inside the box. Mask logits are computed on the prototype pixels
+        # around the box, and one bilinear warp maps them to the box in image pixels (the full
+        # path does two resizes over the whole frame per instance). Same masks up to edge pixels.
+        nh, nw = round(h * scale), round(w * scale)
+        rx, ry = nw / w, nh / h  # image px -> letterboxed input px
+        for k in range(len(keep)):
+            b_in = boxes[k]
+            box = np.clip((b_in - [left, top, left, top]) / scale, 0, [w, h, w, h])
+            bx0, by0, bx1, by1 = box.astype(int)
+            bx1, by1 = min(bx1, w - 1), min(by1, h - 1)
+            x0, y0, x1, y1 = (b_in / 4).round().astype(int)
+            px0, py0 = max(x0 - 1, 0), max(y0 - 1, 0)
+            px1, py1 = min(max(x1 + 1, px0 + 1), mw), min(max(y1 + 1, py0 + 1), mh)
+            pr = protos[:, py0:py1, px0:px1]
+            mk = 1 / (1 + np.exp(-np.tensordot(coef[k], pr, 1)))
+            crop_m = np.zeros_like(mk)
+            crop_m[max(y0 - py0, 0):max(y1 - py0, 0), max(x0 - px0, 0):max(x1 - px0, 0)] = 1
+            mk = (mk * crop_m).astype(np.float32)
+            # image px u -> input px (u + 0.5) * rx - 0.5 + left -> proto px (i + 0.5) / 4 - 0.5 - px0
+            M = np.array([[rx / 4, 0, ((bx0 + 0.5) * rx + left) / 4 - 0.5 - px0],
+                          [0, ry / 4, ((by0 + 0.5) * ry + top) / 4 - 0.5 - py0]], np.float32)
+            mask = cv2.warpAffine(mk, M, (bx1 - bx0 + 1, by1 - by0 + 1),
+                                  flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                  borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 0.5
+            res.append({"box": box.tolist(), "score": float(score[k]), "class": int(cls[k]), "mask": mask})
+        return res
     if len(keep):
         m = 1 / (1 + np.exp(-(coef @ protos.reshape(32, -1)))).reshape(-1, mh, mw)
     for k in range(len(keep)):
@@ -83,9 +111,6 @@ def postprocess(out0, out1, letterbox, img_hw, conf=0.25, iou=0.7, max_det=300, 
         nh, nw = round(h * scale), round(w * scale)
         full = cv2.resize(full_in[top:top + nh, left:left + nw], (w, h), interpolation=cv2.INTER_LINEAR) > 0.5
         box = np.clip((b_in - [left, top, left, top]) / scale, 0, [w, h, w, h])
-        if crop:
-            bx0, by0, bx1, by1 = box.astype(int)
-            full = full[by0:by1 + 1, bx0:bx1 + 1]
         res.append({"box": box.tolist(), "score": float(score[k]), "class": int(cls[k]), "mask": full})
     return res
 
