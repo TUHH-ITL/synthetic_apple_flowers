@@ -29,21 +29,31 @@ optimistic. train_yolo_seg.py finetune now scores last.pt.
 | mean | 3f | 35.7 | 30.5 | 34.4 |
 | mean | all | 37.8 | 34.6 | 36.5 |
 
-## COCO start (fold 0 only so far; folds 1-2 in sf92_013/014)
+## COCO start (sf92_012/013/014; folds 1-2 scored on last.pt directly)
 
-| fold | subset | YOLO best.pt (leaky) | YOLO last.pt | Mask R-CNN |
-|---|---|---|---|---|
-| 0 | 1f_a | 11.8 | 9.5 | 13.6 |
-| 0 | 3f | 28.0 | 23.4 | 28.2 |
-| 0 | all | 32.0 | 28.7 | 32.2 |
+| fold | subset | YOLO last.pt | Mask R-CNN |
+|---|---|---|---|
+| 0 | 1f_a | 9.5 | 13.6 |
+| 0 | 3f | 23.4 | 28.2 |
+| 0 | all | 28.7 | 32.2 |
+| 1 | 1f_a | 31.5 | 31.6 |
+| 1 | 3f | 35.9 | 34.3 |
+| 1 | all | 39.4 | 38.1 |
+| 2 | 1f_a | 4.6 | 8.4 |
+| 2 | 3f | 29.5 | 30.5 |
+| 2 | all | 33.4 | 32.6 |
+| mean | 1f_a | 15.2 | 17.9 |
+| mean | 3f | 29.6 | 31.0 |
+| mean | all | 33.8 | 34.3 |
 
 ## Reading
 
 - Fairly scored, YOLO11m-seg trails Mask R-CNN by about 2 AP with all real fields, 4 AP with
   three fields and 5 AP with one field. It stays the Orin path because Mask R-CNN does not
   build in TensorRT (data-dependent ROI shapes).
-- mix4 pretraining helps YOLO as it helps Mask R-CNN (fold 0 last.pt: +4.3 / +1.3 / +0.7 AP
-  over the COCO start).
+- mix4 pretraining helps YOLO as it helps Mask R-CNN. 3-fold mean, last.pt, mix4 minus COCO
+  start: +3.3 / +0.9 / +0.8 AP (1f_a / 3f / all); Mask R-CNN +5.3 / +3.4 / +2.2.
+- From COCO, YOLO is within 0.5-3 AP of Mask R-CNN; Mask R-CNN draws more from mix4.
 - The gap is largest with little real data, where the 1 h fine-tune (100 epochs) likely
   overfits; an epoch count picked on held-out train frames, not on test, is the fair way to
   close it.
