@@ -41,3 +41,31 @@ obstacle test frames (full bloom, no fruitlets), native resolution (scripts/coun
 - Recommendation: keep v0 as the fruitlet-stage default (the fruitlet model runs after bloom, when buds
   and open flowers are rare); close-up -> FEM + negatives is the blossom-safe alternative if the fruitlet
   model has to run during bloom.
+
+## FEM-matched renders and seed spread (sf98_000-002, 2026-12-26)
+
+Appearance check before rendering (scripts/fruitlet_appearance_stats.py, results/fruitlet/appearance_stats.json):
+in the close-up renders the fruitlet pixels had median HSV saturation 130 against 35 in FEM, the frames were
+~0.5 EV brighter, and the camera looked horizontally into sky/meadow, where FEM is hand-held looking down
+into the canopy over soil. sf98_000 ("look", 200 renders, 14,769 fruitlets, 3.6 h): camera 100-300 mm, looking
+down 25-75 deg, any roll, per-fruitlet skin saturation x0.3-0.6 / value x0.8-1.1, exposure 0..+1 EV (new
+generate_dataset flags --wrist-elevation, --wrist-roll, --fruitlet-hsv; uncommitted file). Fruitlet pixel
+saturation now 51 (FEM 35).
+
+Seeds 0/1/2 of the FEM fine-tune (Ultralytics seed; seed 0 = earlier runs):
+
+| model | FEM AP s0 / s1 / s2 | mean | CMU R50 s0 / s1 / s2 | mean | blossom FP s0 (>=0.25 / >=0.5, 5 frames) |
+|---|---|---|---|---|---|
+| look renders only (zero-shot) | 1.7 | | 5.5 | | 12 / 1 |
+| COCO -> FEM (v0 recipe) | 61.3 / 61.9 / 60.3 | 61.2 | 66.4 / 50.6 / 56.9 | 58.0 | 32 / 19 |
+| look -> FEM | 61.6 / 62.4 / 62.4 | 62.1 | 56.6 / 54.9 / 54.9 | 55.5 | 9 / 3 |
+
+- Zero-shot still fails (1.7). Colour and view were not the main gap: rendered fruitlets are a median 1.1 %
+  of the image width against 5.9 % in FEM (close-up renders 1.3 %), five times too small. Crop test running
+  (sf98_003/004: 640x480 crops sized so fruitlets span 4-12 % of the width).
+- look -> FEM beats COCO -> FEM on FEM on every seed (paired +0.3 / +0.5 / +2.1, mean +0.9 AP). Small, but
+  the first synthetic start that is ahead on all seeds.
+- CMU R50 swings 50.6-66.4 between seeds of the same recipe: v0's 66.4 was its best seed. The earlier
+  reading that negatives or the synthetic start "cost CMU recall" (66.4 -> 47-55) is within this spread
+  and does not hold on single runs.
+- Blossom FPs drop 32 -> 9 with the look start alone, no negatives.
