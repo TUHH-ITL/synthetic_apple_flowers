@@ -115,3 +115,19 @@ Brief: PROMPTS.md (first block) + INPUTS.md. Visuals per day in `visuals/<date>/
 **Next**
 - Bloom arm result; seeds s43/s44 for scan vs realism.
 - Fruitlet render appearance (exposure, fruitlet/leaf colour, orchard backgrounds) before any further fruitlet render.
+
+## 2026-12-26
+**Tree A/B (item 1a closed)**
+- Seeds 43/44 for all five arms (sf97_000-004, standing OK from oskar_mapping for prio-70 seed jobs). Mean segm AP over 3 seeds: bloom 11.4, scan 11.1, sapling 10.7, sapling+camera 10.5, realism 9.7. Realism is below scan on every seed (-1.4); bloom ageing on the realism orchard recovers it (+1.7 on every seed), possibly through the mask filters (+3 % instances) rather than the ageing. Rest within noise. Scan stays default; flower_yolo11m_v1 stays the flower model (treeab.md, 83f1e88).
+
+**Fruitlets**
+- Appearance stats real vs render (fruitlet_appearance_stats.py): close renders had 4x the fruitlet saturation of FEM, +0.5 EV, horizontal views into sky. New render flags (--wrist-elevation, --wrist-roll, --fruitlet-hsv; generate_dataset.py, uncommitted) and a first CPU test that rendered every fruitlet black (instanced bodies, attribute read 0; fixed).
+- sf98_000 FEM-matched render (200 frames, 3.6 h) + sf98_001/002 (OK'd by oskar_mapping): zero-shot still 1.7 AP. look -> FEM 62.1 vs COCO -> FEM 61.2 (3 seeds; ahead on every seed, +0.9). Blossom FPs 32 -> 9 without negatives. CMU R50 varies 50.6-66.4 across seeds of one recipe, so earlier single-run CMU comparisons were noise (fruitlet_yolo.md, 4caf8b0).
+- Real cause of the zero-shot gap: rendered fruitlets 1.1 % of image width vs 5.9 % in FEM. Crop dataset from the same renders (crop_to_fruit_scale.py, 1,200 crops 640x480) training now (sf98_003, OK'd), seeds in sf98_004.
+- Early FEM dates (median 7 mm) show elongated red-brown fruitlets; our asset is round green 12.7-15 mm (matches 5 of 7 dates).
+
+**Infra**
+- Disk 232 GB free at 20:22. GPU0: sf98_003 running, sf98_004 queued (to ~01:15). No failures of mine.
+
+**Next**
+- Crop result; if scale was the gap, re-render with a narrower FOV / closer camera instead of crops. Report to oskar_mapping (FEM AP vs v0 with seed spread, blossom FPs).
