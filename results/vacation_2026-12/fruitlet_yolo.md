@@ -69,3 +69,24 @@ Seeds 0/1/2 of the FEM fine-tune (Ultralytics seed; seed 0 = earlier runs):
   reading that negatives or the synthetic start "cost CMU recall" (66.4 -> 47-55) is within this spread
   and does not hold on single runs.
 - Blossom FPs drop 32 -> 9 with the look start alone, no negatives.
+
+### Crops at FEM scale (sf98_003/004) and blossom FPs for every seed
+
+Blossom FPs of seeds 1/2 counted afterwards on CPU (same script; 5 ZED frames, totals). Crops: 6 per look render,
+640x480, centred fruitlet at 4-12 % of the width, saturation x0.4-0.8 (scripts/crop_to_fruit_scale.py).
+
+| model | FEM AP s0 / s1 / s2 (mean) | CMU R50 (mean) | blossom FP >=0.5 s0 / s1 / s2 (per frame) | >=0.25 (per frame) |
+|---|---|---|---|---|
+| crop renders only (zero-shot) | 2.9 | 27.1 | | |
+| COCO -> FEM (v0 recipe) | 61.3 / 61.9 / 60.3 (61.2) | 58.0 | 19 / 8 / 12 (2.6) | 32 / 10 / 25 (4.5) |
+| look -> FEM | 61.6 / 62.4 / 62.4 (62.1) | 55.5 | 3 / 7 / 4 (0.9) | 9 / 8 / 10 (1.8) |
+| crop -> FEM | 62.5 / 62.8 / 62.0 (62.4) | 56.9 | 10 / 5 / 19 (2.3) | 13 / 10 / 33 (3.7) |
+
+- Matching the scale lifts zero-shot CMU recall 5.5 -> 27.1 but FEM only 1.7 -> 2.9. On FEM the crop model fires
+  on small dots and misses the real fruitlets, which at these dates are dark olive, pear-shaped, with a
+  prominent dried calyx crown; ours are round and grey-green. 29 % of crop labels are far fruitlets under
+  15 px (2 % in FEM, where they are not labelled): crop15 test in sf98_005.
+- With FEM fine-tuning, all synthetic starts sit within ~1 AP. The look start is the only one that cuts
+  blossom FPs on every seed (0.9 per frame at conf >= 0.5 against 2.6 for the v0 recipe). oskar_mapping weighs
+  blossom FPs at conf >= 0.5 about equal to FEM AP (each one costs an arm move), so look -> FEM is the v1
+  candidate unless crop15 beats it on both.
