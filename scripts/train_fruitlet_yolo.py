@@ -46,6 +46,7 @@ def main():
     ap.add_argument("--test-imgsz", type=int, default=640, help="FEM images are 640x480")
     ap.add_argument("--cmu-imgsz", type=int, default=1440, help="CMU frames are 1440x1080")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--seed", type=int, default=0, help="Ultralytics training seed (default 0, its own default)")
     a = ap.parse_args()
     assert os.environ.get("YOLO_AUTOINSTALL") == "False", "set YOLO_AUTOINSTALL=False"
     from ultralytics import YOLO
@@ -55,7 +56,7 @@ def main():
     if not best.exists():
         YOLO(a.model).train(data=str(data_yaml(a.data, a.out)), epochs=a.epochs, time=a.hours, imgsz=a.imgsz,
                             batch=a.batch, project=str(a.out.resolve()), name="train", exist_ok=True, workers=6,
-                            close_mosaic=5, patience=0, plots=False)
+                            close_mosaic=5, patience=0, plots=False, seed=a.seed, deterministic=True)
     rc = subprocess.call([sys.executable, str(ROOT / "scripts/eval_yolo_coco.py"), str(best), str(FEM_TEST),
                           str(ROOT / "data/fruitlet_fem"), str(a.out / "test_fem"), "--imgsz", str(a.test_imgsz)])
     if CMU_TEST.exists():  # second real set, other camera: compare by recall (AR100/R50), AP is biased low
