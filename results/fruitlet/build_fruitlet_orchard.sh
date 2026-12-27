@@ -11,7 +11,7 @@ STAGE=${2:-6,18}
 date
 BASE=${BASE:-results/spurs/orchard_scan_spur.blend}
 nice -n 10 $B -b $BASE --python scripts/add_fruitlets.py -- \
-  --out $D/orchard_fr_s${S}_tmp.blend --stage-mm $STAGE --seed $S > $D/fruitlets_s$S.log 2>&1
+  --out $D/orchard_fr_s${S}_tmp.blend --stage-mm $STAGE --stage-per ${STAGE_PER:-tree} --seed $S > $D/fruitlets_s$S.log 2>&1
 echo "fruitlets rc=$?"; grep "^fruitlets:" $D/fruitlets_s$S.log
 nice -n 10 $B -b $D/orchard_fr_s${S}_tmp.blend --python scripts/add_fruitlet_foliage.py -- \
   --out $D/orchard_fr_s${S}_tmp2.blend --seed $S > $D/foliage_s$S.log 2>&1

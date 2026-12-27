@@ -144,6 +144,9 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--stage-mm", default="10", help="median side-fruitlet diameter (mm); 'a,b' draws one per tree")
+    ap.add_argument("--stage-per", choices=("tree", "cluster"), default="tree",
+                    help="draw the --stage-mm range once per tree (default) or per cluster; a 2-tree orchard "
+                         "drawn per tree covers only two stages (s61: 12.7 and 15.0 mm against FEM's 7-16 mm)")
     ap.add_argument("--keep", default="4,6", help="fruitlets left per cluster after drop (min,max)")
     ap.add_argument("--droop-deg", type=float, default=70.0, help="droop at 25 mm (less on smaller ones)")
     ap.add_argument("--spread", default="0.35,0.7",
@@ -167,7 +170,11 @@ def main(argv):
         if rng.random() > a.fraction:
             continue
         tree = bpy.data.objects[tree_name]
-        stage_mm = tree_stage.setdefault(tree_name, rng.uniform(lo, hi))
+        if a.stage_per == "cluster":
+            stage_mm = rng.uniform(lo, hi)
+            tree_stage.setdefault(tree_name, []).append(stage_mm)
+        else:
+            stage_mm = tree_stage.setdefault(tree_name, rng.uniform(lo, hi))
         poses = []
         for o, king in members:
             spur, stalk = spur_point(o)
@@ -223,7 +230,9 @@ def main(argv):
             n_fr += 1
         n_cl += 1
     print(f"fruitlets: {n_cl} clusters, {n_fl} flowers -> {n_fr} fruitlets; stage per tree (mm): "
-          + ", ".join(f"{k} {v:.1f}" for k, v in sorted(tree_stage.items())))
+          + ", ".join(f"{k} {v:.1f}" if not isinstance(v, list) else
+                     f"{k} {min(v):.1f}-{max(v):.1f} (median {sorted(v)[len(v) // 2]:.1f}, {len(v)} clusters)"
+                     for k, v in sorted(tree_stage.items())))
     a.out.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(a.out.resolve()), compress=False)
 
