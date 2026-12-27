@@ -90,3 +90,22 @@ Blossom FPs of seeds 1/2 counted afterwards on CPU (same script; 5 ZED frames, t
   blossom FPs on every seed (0.9 per frame at conf >= 0.5 against 2.6 for the v0 recipe). oskar_mapping weighs
   blossom FPs at conf >= 0.5 about equal to FEM AP (each one costs an arm move), so look -> FEM is the v1
   candidate unless crop15 beats it on both.
+
+### v2 renders: per-cluster growth stage, colour DR (sf99_000-002)
+
+Orchard s62 with one growth stage per cluster (5-16 mm, `add_fruitlets.py --stage-per cluster`), 200 look poses
+(wrist 80-200 mm, elevation 25-75 deg), fruitlet colour randomised towards FEM (saturation x0.3-0.6, value
+x0.5-0.8, hue -0.10..0, sheen 0.15), exposure -0.25..+0.75. Then FEM-scale crops without instances under 15 px
+(as crop15), renders-only and -> FEM, 3 seeds.
+
+| model | FEM AP s0 / s1 / s2 (mean) | CMU R50 (mean) | blossom FP >=0.5 (per frame) | >=0.25 (per frame) |
+|---|---|---|---|---|
+| crop15 renders only (s61) | 2.7 | 24.3 | 12 (2.4) | 33 (6.6) |
+| crop15 -> FEM (s61, s0) | 62.1 | 71.7 | 4 (0.8) | 11 (2.2) |
+| look2 renders only | 5.1 | 16.3 | 3 (0.6) | 7 (1.4) |
+| look2 -> FEM | 61.0 / 61.9 / 61.1 (61.3) | 59.9 | 12 / 10 / 6 (1.9) | 17 / 16 / 11 (2.9) |
+| look -> FEM (v1) | 61.6 / 62.4 / 62.4 (62.1) | 55.5 | 3 / 7 / 4 (0.9) | 9 / 8 / 10 (1.8) |
+
+- Colour DR and per-cluster stages nearly double zero-shot FEM AP (2.7-2.9 -> 5.1), still far from useful.
+- After FEM fine-tuning, look2 is worse than v1 on both criteria (-0.8 AP, twice the blossom FPs at >= 0.5);
+  CMU R50 +4 is within the 16-pt seed spread. v1 (look -> FEM s2) stays.
