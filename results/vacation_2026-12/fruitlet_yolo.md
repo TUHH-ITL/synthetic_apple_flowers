@@ -127,3 +127,32 @@ imgsz 1440, CPU. Mean +- std over seeds.
   differences are within seed spread. CMU is another camera (1440x1080 stereo, flash); FEM fine-tuning only.
 - The delivered v1 (look->FEM s2) misses ~2.7 fruitlets per cluster at conf 0.25 on CMU; for thinning counts on
   the ZED, a lower threshold or a few ZED-labelled frames would matter more than the pretraining choice.
+
+### Few-shot curve: how many real FEM images each start needs (sf99_003-005)
+
+FEM train subsets of k images (3 random draws each, `data/processed/yolo/fruitlet_fem_k<k>_r<r>`, full FEM val),
+100 epochs, same test sets. Starts: COCO, look (v1's pretrain), look2 (v2 crop pretrain). Mean +- std over draws;
+blossom FPs are totals over the 5 ZED frames. Full FEM train = 288 images (~61-62 AP, sections above).
+
+| start | k | n | FEM AP | FEM AP50 | CMU R50 | blossom FP >=0.5 | >=0.25 |
+|---|---|---|---|---|---|---|---|
+| coco | 1 | 3 | 1.1 +- 1.1 | 2.8 +- 3.1 | 2.7 +- 3.6 | 6.3 +- 6.5 | 18.3 +- 23.6 |
+| look | 1 | 3 | 3.9 +- 1.7 | 6.0 +- 2.8 | 10.1 +- 2.6 | 1.3 +- 0.6 | 11.3 +- 15.3 |
+| look2 | 1 | 3 | 12.1 +- 6.3 | 19.9 +- 11.0 | 23.6 +- 9.7 | 4.3 +- 5.9 | 8.7 +- 9.3 |
+| coco | 3 | 3 | 6.4 +- 5.2 | 14.5 +- 10.4 | 13.8 +- 10.9 | 4.7 +- 2.1 | 19.3 +- 6.5 |
+| look | 3 | 3 | 21.2 +- 6.4 | 32.0 +- 7.4 | 22.5 +- 17.0 | 5.7 +- 5.7 | 12.0 +- 10.5 |
+| look2 | 3 | 3 | 29.3 +- 4.1 | 41.5 +- 6.0 | 32.4 +- 19.9 | 6.0 +- 8.7 | 10.7 +- 13.6 |
+| coco | 10 | 3 | 18.2 +- 2.9 | 34.4 +- 3.6 | 8.0 +- 3.1 | 16.0 +- 4.4 | 32.0 +- 8.5 |
+| look | 10 | 3 | 38.2 +- 0.9 | 54.8 +- 1.7 | 26.4 +- 12.6 | 13.0 +- 3.6 | 23.0 +- 2.0 |
+| look2 | 10 | 3 | 42.6 +- 0.4 | 59.3 +- 0.6 | 35.3 +- 9.1 | 3.3 +- 1.5 | 7.7 +- 0.6 |
+| coco | 30 | 3 | 37.9 +- 4.3 | 57.1 +- 4.9 | 27.8 +- 11.4 | 9.7 +- 3.2 | 19.3 +- 2.9 |
+| look | 30 | 3 | 49.2 +- 1.3 | 66.6 +- 2.5 | 44.2 +- 3.3 | 8.7 +- 1.2 | 12.7 +- 1.5 |
+| look2 | 30 | 3 | 51.1 +- 1.3 | 70.1 +- 2.8 | 43.1 +- 2.4 | 9.0 +- 2.0 | 14.7 +- 2.1 |
+
+- The synthetic start saves most of the real labelling: with 10 FEM images, look/look2 reach 38-43 AP, which
+  COCO needs ~30 images for (37.9). At 30 images the synthetic starts are at 49-51 AP vs 38 for COCO.
+- look2 (per-cluster stages, colour DR, FEM-scale crops) is best at every k <= 30, clearest at k = 1-3
+  (12 vs 4 and 29 vs 21 AP); k <= 3 draws vary a lot (more draws in sf99_007). With all 288 images the
+  starts converge and look2 loses slightly on blossom FPs (previous section).
+- Blossom FPs at conf >= 0.5 stay lower with a synthetic start at k = 10-30.
+- Next: sf99_008 pretrains on look + look2 crops together, then FEM (3 seeds), to keep both gains.
