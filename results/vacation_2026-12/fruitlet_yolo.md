@@ -130,18 +130,18 @@ imgsz 1440, CPU. Mean +- std over seeds.
 
 ### Few-shot curve: how many real FEM images each start needs (sf99_003-005)
 
-FEM train subsets of k images (3 random draws each, `data/processed/yolo/fruitlet_fem_k<k>_r<r>`, full FEM val),
+FEM train subsets of k images (3 random draws each, 6 at k = 1 and 3 (sf99_007), `data/processed/yolo/fruitlet_fem_k<k>_r<r>`, full FEM val),
 100 epochs, same test sets. Starts: COCO, look (v1's pretrain), look2 (v2 crop pretrain). Mean +- std over draws;
 blossom FPs are totals over the 5 ZED frames. Full FEM train = 288 images (~61-62 AP, sections above).
 
 | start | k | n | FEM AP | FEM AP50 | CMU R50 | blossom FP >=0.5 | >=0.25 |
 |---|---|---|---|---|---|---|---|
-| coco | 1 | 3 | 1.1 +- 1.1 | 2.8 +- 3.1 | 2.7 +- 3.6 | 6.3 +- 6.5 | 18.3 +- 23.6 |
-| look | 1 | 3 | 3.9 +- 1.7 | 6.0 +- 2.8 | 10.1 +- 2.6 | 1.3 +- 0.6 | 11.3 +- 15.3 |
-| look2 | 1 | 3 | 12.1 +- 6.3 | 19.9 +- 11.0 | 23.6 +- 9.7 | 4.3 +- 5.9 | 8.7 +- 9.3 |
-| coco | 3 | 3 | 6.4 +- 5.2 | 14.5 +- 10.4 | 13.8 +- 10.9 | 4.7 +- 2.1 | 19.3 +- 6.5 |
-| look | 3 | 3 | 21.2 +- 6.4 | 32.0 +- 7.4 | 22.5 +- 17.0 | 5.7 +- 5.7 | 12.0 +- 10.5 |
-| look2 | 3 | 3 | 29.3 +- 4.1 | 41.5 +- 6.0 | 32.4 +- 19.9 | 6.0 +- 8.7 | 10.7 +- 13.6 |
+| coco | 1 | 6 | 1.4 +- 0.8 | 4.0 +- 2.5 | 2.9 +- 2.7 | 11.8 +- 12.0 | 29.3 +- 25.5 |
+| look | 1 | 6 | 5.4 +- 2.0 | 8.8 +- 3.8 | 7.8 +- 4.6 | 1.7 +- 2.3 | 9.0 +- 11.0 |
+| look2 | 1 | 6 | 12.7 +- 4.4 | 19.5 +- 7.1 | 13.9 +- 12.5 | 4.7 +- 4.6 | 7.8 +- 7.1 |
+| coco | 3 | 6 | 6.5 +- 3.8 | 14.6 +- 7.3 | 11.2 +- 8.3 | 11.3 +- 11.5 | 37.0 +- 34.0 |
+| look | 3 | 6 | 23.1 +- 4.7 | 33.7 +- 5.2 | 16.8 +- 12.4 | 6.8 +- 4.0 | 15.8 +- 9.0 |
+| look2 | 3 | 6 | 29.1 +- 2.7 | 41.1 +- 5.1 | 22.9 +- 17.0 | 16.2 +- 22.9 | 31.8 +- 46.2 |
 | coco | 10 | 3 | 18.2 +- 2.9 | 34.4 +- 3.6 | 8.0 +- 3.1 | 16.0 +- 4.4 | 32.0 +- 8.5 |
 | look | 10 | 3 | 38.2 +- 0.9 | 54.8 +- 1.7 | 26.4 +- 12.6 | 13.0 +- 3.6 | 23.0 +- 2.0 |
 | look2 | 10 | 3 | 42.6 +- 0.4 | 59.3 +- 0.6 | 35.3 +- 9.1 | 3.3 +- 1.5 | 7.7 +- 0.6 |
@@ -152,7 +152,7 @@ blossom FPs are totals over the 5 ZED frames. Full FEM train = 288 images (~61-6
 - The synthetic start saves most of the real labelling: with 10 FEM images, look/look2 reach 38-43 AP, which
   COCO needs ~30 images for (37.9). At 30 images the synthetic starts are at 49-51 AP vs 38 for COCO.
 - look2 (per-cluster stages, colour DR, FEM-scale crops) is best at every k <= 30, clearest at k = 1-3
-  (12 vs 4 and 29 vs 21 AP); k <= 3 draws vary a lot (more draws in sf99_007). With all 288 images the
+  (12 vs 4 and 29 vs 21 AP); with 6 draws at k <= 3 the order holds (k=1: 1.4 / 5.4 / 12.7; k=3: 6.5 / 23.1 / 29.1); blossom FPs at k <= 3 vary too much across draws to rank. With all 288 images the
   starts converge and look2 loses slightly on blossom FPs (previous section).
 - Blossom FPs at conf >= 0.5 stay lower with a synthetic start at k = 10-30.
 - Next: sf99_008 pretrains on look + look2 crops together, then FEM (3 seeds), to keep both gains.
