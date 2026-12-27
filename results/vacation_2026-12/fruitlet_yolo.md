@@ -109,3 +109,21 @@ x0.5-0.8, hue -0.10..0, sheen 0.15), exposure -0.25..+0.75. Then FEM-scale crops
 - Colour DR and per-cluster stages nearly double zero-shot FEM AP (2.7-2.9 -> 5.1), still far from useful.
 - After FEM fine-tuning, look2 is worse than v1 on both criteria (-0.8 AP, twice the blossom FPs at >= 0.5);
   CMU R50 +4 is within the 16-pt seed spread. v1 (look -> FEM s2) stays.
+
+### Count error per tagged cluster (CMU, scripts/eval_cluster_count.py)
+
+CMU labels only the tagged clusters, so each frame's cluster region is the box around its labelled fruitlets
+(+15 % pad); predictions with their centre inside count. 132 frames, mean 7.4 labelled fruitlets per cluster,
+imgsz 1440, CPU. Mean +- std over seeds.
+
+| model | seeds | MAE @0.25 | bias @0.25 | within +-1 @0.25 | MAE @0.5 | bias @0.5 | within +-1 @0.5 |
+|---|---|---|---|---|---|---|---|
+| COCO->FEM (v0) | 3 | 2.67 +- 0.61 | -2.13 +- 1.02 | 0.39 +- 0.12 | 3.15 +- 0.76 | -2.96 +- 0.89 | 0.32 +- 0.14 |
+| look->FEM (v1) | 3 | 2.79 +- 0.28 | -2.52 +- 0.34 | 0.33 +- 0.07 | 3.23 +- 0.32 | -3.09 +- 0.34 | 0.25 +- 0.07 |
+| look2->FEM | 3 | 2.59 +- 0.55 | -2.20 +- 0.78 | 0.40 +- 0.10 | 3.12 +- 0.72 | -2.93 +- 0.82 | 0.29 +- 0.08 |
+| crop15->FEM | 1 | 2.11 | -1.44 | 0.48 | 2.76 | -2.50 | 0.33 |
+
+- All models undercount (bias -1.4 to -3.1 of 7.4): misses, not false positives, as CMU R50 ~55-65 % says. The
+  differences are within seed spread. CMU is another camera (1440x1080 stereo, flash); FEM fine-tuning only.
+- The delivered v1 (look->FEM s2) misses ~2.7 fruitlets per cluster at conf 0.25 on CMU; for thinning counts on
+  the ZED, a lower threshold or a few ZED-labelled frames would matter more than the pretraining choice.
