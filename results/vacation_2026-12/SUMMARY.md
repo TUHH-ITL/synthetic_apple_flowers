@@ -131,3 +131,19 @@ Brief: PROMPTS.md (first block) + INPUTS.md. Visuals per day in `visuals/<date>/
 
 **Next**
 - Crop result; if scale was the gap, re-render with a narrower FOV / closer camera instead of crops. Report to oskar_mapping (FEM AP vs v0 with seed spread, blossom FPs).
+
+## 2026-12-27
+**Fruitlets**
+- v2 renders (sf99_000-002, OK'd): orchard s62 with one growth stage per cluster (5-16 mm), fruitlet colour DR towards FEM, FEM-scale crops. Zero-shot FEM AP 2.9 -> 5.1. After FEM fine-tuning (3 seeds) worse than v1 on both of oskar_mapping's criteria: FEM AP 61.3 vs 62.1, blossom FP >= 0.5 1.9 vs 0.9 per frame; CMU R50 59.9 vs 55.5 (within the 16-pt seed spread). v1 stays, no new package (db2c04c).
+- Few-shot curve (sf99_003-005, OK'd; sf99_007 more draws): FEM AP with k real FEM images, COCO / look / look2 start: k=1 1.3 / 4.7 / 11.9; k=3 6.4 / 21.2 / 29.3; k=10 18.2 +- 2.9 / 38.2 +- 0.9 / 42.6 +- 0.4; k=30 37.9 +- 4.3 / 49.2 +- 1.3 / 51.1 +- 1.3 (full 288: ~61-62 for all). The synthetic start needs ~1/3 of the real labels for the same AP; look2 best at every k <= 30; blossom FPs at k=10 16 / 13 / 3.3 (7ab5c36).
+- CMU count error per tagged cluster (new eval_cluster_count.py): all models undercount, MAE 2.6-2.8 of 7.4 fruitlets at conf 0.25 (v0 2.67 +- 0.61, v1 2.79 +- 0.28, look2 2.59 +- 0.55), differences within seed spread (fe552c2).
+- sf99_008 (OK'd) pretrains on look + look2 crops together, then FEM x3 seeds: aims at look2's few-shot gain with v1's blossom FPs.
+
+**Obstacles**
+- Seed repeats of obstacle_segformer_b2_v1 (sf99_006, standing seed OK). Real ZED X test frames, final iteration, 3 seeds: wood IoU 0.795 +- 0.007, post 0.863 +- 0.006, wire 0.859 +- 0.010, wire recall 0.914 +- 0.002, precision 0.933 +- 0.011. The delivered checkpoint (0.81 / 0.86 / 0.87) was picked on these same 5 frames, so those figures are slightly optimistic; the seed spread is small.
+
+**Handed to oskar_mapping**: v2 verdict (v1 stays), few-shot curve, count-error table.
+
+**Infra**: disk 221 GB free at 20:22. GPU0: sf99_007 running, sf99_008 queued (to ~01:00). No failures of mine.
+
+**Next**: sf99_008 result vs v1 (package only if it matches v1 on FEM AP and blossom FP >= 0.5). Next GPU job before 01:00. Fruitlet shape (early-date elongated, darker) remains the zero-shot gap.
