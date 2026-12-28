@@ -147,3 +147,21 @@ Brief: PROMPTS.md (first block) + INPUTS.md. Visuals per day in `visuals/<date>/
 **Infra**: disk 221 GB free at 20:22. GPU0: sf99_007 running, sf99_008 queued (to ~01:00). No failures of mine.
 
 **Next**: sf99_008 result vs v1 (package only if it matches v1 on FEM AP and blossom FP >= 0.5). Next GPU job before 01:00. Fruitlet shape (early-date elongated, darker) remains the zero-shot gap.
+
+## 2026-12-28
+**Fruitlets: v2 delivered**
+- lookmix (sf99_008): pretrain on look + look2 crops together, then FEM x3 seeds. FEM AP 62.1 (= v1), best CMU recall (R50 70.0) and count error (MAE 2.06). Best few-shot start at every k (sf99_009: k=1 20.2, k=10 45.1, k=30 53.0 FEM AP).
+- Held-out blossom check on 20 Basler full-bloom frames (2024, other camera/orchard/year, read in place; new count_blossom_fp_basler.py, suggested by oskar_mapping): v1 has the most false positives (14.5/frame vs ~5 for v0 and lookmix), real buds/flowers. The 5-frame ZED check had favoured v1; too narrow.
+- lookmix + ZED blossom negatives (sf99_010): Basler FPs 5.1 -> 1.5/frame (negatives generalise), costs CMU recall (70 -> 58).
+- v2 = lookmix -> FEM + negatives, seed 0 (rule agreed with oskar_mapping): FEM AP 61.7, ZED FP 0, Basler 0.55/frame. Packaged at oskar_assets/models/fruitlet_yolo11m_v2 (ONNX FP32 + FP16, check 5 CMU frames: box diff <= 0.44 px). Orin (oskar_mapping): 38 ms GPU, 59 ms detect(), 0 ZED blossom detections; integrated as fruitlets_yolo11m_v2_orin. v1 and v0 fallbacks; no-negatives weights kept (higher recall if run after bloom).
+- Pretrain-seed check (sf99_011): FEM AP stable (61.6 vs 61.8), blossom FPs swing ~2x between seeds.
+- Third render orchard, lookmix3 (sf99_012-015, OK'd; render split in two 1.6 h jobs): 3-seed means vs v2 recipe FEM 62.5 vs 62.0, CMU R50 61.3 vs 58.1, count MAE 2.58 vs 2.91, Basler 1.35 vs 1.5/frame; within seed spread and no seed beats v2's Basler 0.55. No v3. Scale augmentation 0.7 (sf99_016, oskar_mapping's variant): no gain on small fruitlets.
+- New --scale option in train_fruitlet_yolo.py (default unchanged).
+
+**Obstacles**: no new CVAT labels since 12-22 (4228 shapes, unchanged).
+
+**Handed to oskar_mapping**: v2 package, lookmix3 verdict.
+
+**Infra**: disk 209 GB free at 20:22. GPU0 idle since 17:20 (agreed with oskar_mapping). No failures of mine.
+
+**Next**: fruitlet work is at diminishing returns from render variety; remaining zero-shot gap is fruitlet shape (early elongated, darker). Decide tomorrow between a shape-variety asset arm and closing item 1b; check oskar_mapping feedback on assets/models.
