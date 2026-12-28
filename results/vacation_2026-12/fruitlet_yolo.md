@@ -192,3 +192,23 @@ Different scale from the robot's wrist view: read as a relative ranking only.
 
 - lookmix is the best start at every k (k=1 20.2 vs look2 12.7 / look 5.4 / COCO 1.4; k=10 45.1 vs 42.6 / 38.2 /
   18.2; k=30 53.0 vs 51.1 / 49.2 / 37.9), with much higher CMU recall at small k (R50 41-59 vs 14-44).
+
+### lookmix + blossom negatives (sf99_010) and v2
+
+| model | FEM AP s0 / s1 / s2 (mean) | CMU R50 (mean) | CMU count MAE @0.25 (mean) | ZED FP >=0.5 | Basler FP >=0.5 (per frame) |
+|---|---|---|---|---|---|
+| COCO -> FEM (v0) | 61.3 / 61.9 / 60.3 (61.2) | 58.0 | 2.67 | 19 / 8 / 12 | 60 / 137 / 101 (5.0) |
+| look -> FEM (v1) | 61.6 / 62.4 / 62.4 (62.1) | 55.5 | 2.79 | 3 / 7 / 4 | 358 / 260 / 252 (14.5) |
+| lookmix -> FEM | 61.8 / 61.8 / 62.6 (62.1) | 70.0 | 2.06 | 18 / 7 / 11 | 116 / 113 / 76 (5.1) |
+| lookmix -> FEM + negatives | 61.7 / 61.8 / 62.4 (62.0) | 62.0 / 62.1 / 50.3 (58.1) | 2.60 / 2.58 / 3.56 (2.91) | 0 / 2 / 1 | 11 / 45 / 34 (1.5) |
+
+- The ZED negatives also cut FPs on the held-out Basler blossoms (5.1 -> 1.5 per frame, every seed below v0),
+  so they generalise beyond their own sequence. They cost CMU recall (70.0 -> 58.1, back to v0's level) and
+  count accuracy: the old precision/recall trade-off.
+- v2 = lookmix -> FEM + negatives, seed 0 (selection rule agreed with oskar_mapping: FEM AP within ~1 of v1,
+  then fewest blossom FPs with Basler weighted more, CMU recall as tiebreak). Seed 0 has the fewest FPs on both
+  checks (ZED 0, Basler 0.55/frame) and the better CMU recall of the recipe (62.0). Packaged as
+  /home/workstation/oskar_assets/models/fruitlet_yolo11m_v2 (same format as v1; FP16 check on 5 CMU frames:
+  same detections, box diff <= 0.44 px, score diff <= 0.007). v1 and v0 stay as fallbacks.
+- If counting recall matters more than blossom FPs (fruitlet model run after bloom only), lookmix -> FEM without
+  negatives is the better choice (CMU R50 70, count MAE 2.06).
