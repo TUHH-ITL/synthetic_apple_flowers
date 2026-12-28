@@ -242,3 +242,18 @@ FEM scale. lookmix3 = look + look2 + look3 crops, pretrain, then the v2 recipe (
 - Seed 0: best FEM AP and count error so far, and the negatives no longer cost CMU recall (69.7, as lookmix
   without negatives). Basler FPs above v2's seed 0 and near the recipe mean; v3 rule not met on one seed.
   Seeds 1/2 in sf99_015.
+
+3 seeds (sf99_015):
+
+| model | FEM AP s0/s1/s2 (mean) | FEM APs (mean) | CMU R50 (mean) | count MAE @0.25 (mean) | ZED FP >=0.5 | Basler FP >=0.5 (per frame, mean) |
+|---|---|---|---|---|---|---|
+| lookmix3 -> FEM + neg | 62.7 / 62.3 / 62.5 (62.5) | 50.0 | 69.7 / 56.7 / 57.4 (61.3) | 1.98 / 2.83 / 2.92 (2.58) | 2 / 0 / 0 | 36 / 19 / 26 (1.35) |
+| lookmix -> FEM + neg (v2 recipe) | 61.7 / 61.8 / 62.4 (62.0) | - | 62.0 / 62.1 / 50.3 (58.1) | 2.60 / 2.58 / 3.56 (2.91) | 0 / 2 / 1 | 11 / 45 / 34 (1.5) |
+
+- The third orchard improves the recipe slightly on every mean (FEM +0.5, CMU R50 +3, count MAE -0.3, Basler
+  FPs -10 %), all within seed spread. No v3: every lookmix3 seed has more Basler FPs than v2's seed 0
+  (0.55/frame; best lookmix3 seed 0.95), the agreed rule. More render variety has diminishing returns here.
+
+Scale augmentation 0.7 (sf99_016, oskar_mapping's variant; 640, seed 0) vs default 0.5 (sf99_014, seed 0):
+FEM AP 62.9 vs 62.7, APs 49.7 vs 50.5, CMU R50 69.3 vs 69.7, count MAE 2.52 vs 1.98, ZED FP 0 vs 2,
+Basler FP 45 vs 36. No gain on small fruitlets; not pursued.
