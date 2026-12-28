@@ -212,3 +212,4 @@ Different scale from the robot's wrist view: read as a relative ranking only.
   same detections, box diff <= 0.44 px, score diff <= 0.007). v1 and v0 stay as fallbacks.
 - If counting recall matters more than blossom FPs (fruitlet model run after bloom only), lookmix -> FEM without
   negatives is the better choice (CMU R50 70, count MAE 2.06).
+- Orin (oskar_mapping): v2 FP16 38 ms GPU, 59 ms detect(), 0 detections on the ZED blossom frames; integrated as fruitlets_yolo11m_v2_orin (8e509db). No v2b: thinning runs with late blossoms on the tree. The no-negatives weights (yolo11m_lookmix_fem_s*) are kept, not to be deleted.
