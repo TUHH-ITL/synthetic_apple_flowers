@@ -225,3 +225,20 @@ lookmix pretrain repeated with seed 1 (yolo11m_lookmix_p1), then FEM seed 0 (no 
 
 - FEM AP is stable across pretrain seeds (61.6 vs 61.8). The blossom FP counts swing by 2x between pretrain seeds,
   as between fine-tune seeds: single-seed FP differences under ~2x are noise.
+
+### Third render orchard: lookmix3 (sf99_012-015)
+
+look3 = 200 poses on a new 2-tree orchard (s63, pose seed 165, same settings as look2), 10881 instances, cropped to
+FEM scale. lookmix3 = look + look2 + look3 crops, pretrain, then the v2 recipe (FEM + ZED negatives).
+
+| model | FEM AP | CMU R50 | count MAE @0.25 (bias) | ZED FP >=0.5 | Basler FP >=0.5 (per frame) |
+|---|---|---|---|---|---|
+| lookmix3 renders only | 6.9 | 31.0 | - | - | 20 (1.0) |
+| lookmix renders only | 5.7 | 28.9 | - | 21 | - |
+| lookmix3 -> FEM + neg, s0 | 62.7 | 69.7 | 1.98 (-0.84) | 2 | 36 (1.8) |
+| v2 = lookmix -> FEM + neg, s0 | 61.7 | 62.0 | 2.60 | 0 | 11 (0.55) |
+| v2 recipe, 3-seed mean | 62.0 | 58.1 | 2.91 | 1.0 | 30 (1.5) |
+
+- Seed 0: best FEM AP and count error so far, and the negatives no longer cost CMU recall (69.7, as lookmix
+  without negatives). Basler FPs above v2's seed 0 and near the recipe mean; v3 rule not met on one seed.
+  Seeds 1/2 in sf99_015.
