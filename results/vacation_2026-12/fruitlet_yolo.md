@@ -180,3 +180,15 @@ Different scale from the robot's wrist view: read as a relative ranking only.
   best CMU recall and count error, and is level with v0 on Basler blossom FPs.
 - sf99_010 adds the ZED blossom negatives to lookmix; its Basler count decides whether negatives generalise or
   only fit that sequence.
+
+### Few-shot curve from the lookmix start (sf99_009)
+
+| start | k | n | FEM AP | FEM AP50 | CMU R50 | blossom FP >=0.5 | >=0.25 |
+|---|---|---|---|---|---|---|---|
+| lookmix | 1 | 3 | 20.2 +- 4.1 | 31.7 +- 7.2 | 43.9 +- 15.1 | 10.0 +- 6.6 | 32.0 +- 11.0 |
+| lookmix | 3 | 3 | 33.1 +- 1.7 | 46.0 +- 0.8 | 40.9 +- 16.9 | 11.3 +- 17.1 | 14.3 +- 22.3 |
+| lookmix | 10 | 3 | 45.1 +- 1.1 | 61.8 +- 2.2 | 41.7 +- 4.4 | 4.7 +- 1.5 | 9.3 +- 4.9 |
+| lookmix | 30 | 3 | 53.0 +- 1.6 | 71.5 +- 2.5 | 59.4 +- 9.3 | 7.7 +- 3.2 | 12.0 +- 4.0 |
+
+- lookmix is the best start at every k (k=1 20.2 vs look2 12.7 / look 5.4 / COCO 1.4; k=10 45.1 vs 42.6 / 38.2 /
+  18.2; k=30 53.0 vs 51.1 / 49.2 / 37.9), with much higher CMU recall at small k (R50 41-59 vs 14-44).
