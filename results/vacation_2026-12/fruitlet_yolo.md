@@ -213,3 +213,15 @@ Different scale from the robot's wrist view: read as a relative ranking only.
 - If counting recall matters more than blossom FPs (fruitlet model run after bloom only), lookmix -> FEM without
   negatives is the better choice (CMU R50 70, count MAE 2.06).
 - Orin (oskar_mapping): v2 FP16 38 ms GPU, 59 ms detect(), 0 detections on the ZED blossom frames; integrated as fruitlets_yolo11m_v2_orin (8e509db). No v2b: thinning runs with late blossoms on the tree. The no-negatives weights (yolo11m_lookmix_fem_s*) are kept, not to be deleted.
+
+### Pretrain-seed check (sf99_011)
+
+lookmix pretrain repeated with seed 1 (yolo11m_lookmix_p1), then FEM seed 0 (no negatives).
+
+| pretrain | zero-shot FEM AP | zero-shot CMU R50 | -> FEM AP | CMU R50 | count MAE @0.25 | ZED FP >=0.5 | Basler FP >=0.5 |
+|---|---|---|---|---|---|---|---|
+| seed 0 (sf99_008, FEM s0) | 5.7 | 28.9 | 61.8 | 70.0 (3-seed mean) | 2.06 (3-seed mean) | 18 | 116 |
+| seed 1 (sf99_011, FEM s0) | 6.6 | 32.0 | 61.6 | 64.2 | 2.34 | 7 | 49 (2.5/frame) |
+
+- FEM AP is stable across pretrain seeds (61.6 vs 61.8). The blossom FP counts swing by 2x between pretrain seeds,
+  as between fine-tune seeds: single-seed FP differences under ~2x are noise.
