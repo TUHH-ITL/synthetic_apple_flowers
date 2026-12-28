@@ -156,3 +156,27 @@ blossom FPs are totals over the 5 ZED frames. Full FEM train = 288 images (~61-6
   starts converge and look2 loses slightly on blossom FPs (previous section).
 - Blossom FPs at conf >= 0.5 stay lower with a synthetic start at k = 10-30.
 - Next: sf99_008 pretrains on look + look2 crops together, then FEM (3 seeds), to keep both gains.
+
+### lookmix pretrain (sf99_008) and a held-out blossom FP check
+
+lookmix: pretrain on look (s61) + look2 (s62) FEM-scale crops together (2160 crops), then FEM, 3 seeds.
+Zero-shot FEM AP 5.7, CMU R50 28.9 (best synthetic-only so far).
+
+| model | FEM AP (mean) | CMU R50 (mean) | CMU count MAE @0.25 | ZED blossom FP >=0.5 (5 frames) | Basler blossom FP >=0.5 (20 frames) |
+|---|---|---|---|---|---|
+| COCO -> FEM (v0) | 61.3 / 61.9 / 60.3 (61.2) | 58.0 | 2.67 +- 0.61 | 19 / 8 / 12 | 60 / 137 / 101 (5.0/frame) |
+| look -> FEM (v1) | 61.6 / 62.4 / 62.4 (62.1) | 55.5 | 2.79 +- 0.28 | 3 / 7 / 4 | 358 / 260 / 252 (14.5/frame) |
+| lookmix -> FEM | 61.8 / 61.8 / 62.6 (62.1) | 70.0 | 2.06 +- 0.37 | 18 / 7 / 11 | 116 / 113 / 76 (5.1/frame) |
+
+Basler check (scripts/count_blossom_fp_basler.py, suggested by oskar_mapping): 20 full-bloom Elstar frames,
+2024-04-15, Esteburg A27, sensorbox 1 Basler left/right (4608x5328, read in place, imgsz 1920), another camera,
+orchard and year than the ZED check. No fruitlets exist at that date, so every detection is a false positive.
+Different scale from the robot's wrist view: read as a relative ranking only.
+
+- The two blossom checks disagree. On the 5 ZED frames v1 has the fewest FPs (0.9/frame); on the 20 Basler
+  frames it has the most (14.5/frame, ~3x v0 and lookmix), on every seed. The detections are real buds and open
+  flowers (pink balloon-stage buds most often, results/fruitlet/basler_blossom_fp.json).
+- 5 ZED frames from one sequence were too narrow a check to pick v1 on. lookmix matches v1 on FEM AP, has the
+  best CMU recall and count error, and is level with v0 on Basler blossom FPs.
+- sf99_010 adds the ZED blossom negatives to lookmix; its Basler count decides whether negatives generalise or
+  only fit that sequence.
