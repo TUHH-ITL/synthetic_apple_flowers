@@ -4,7 +4,7 @@
 # gpuq-owner: synthetic_flowers
 # gpuq-ram: 30
 # gpuq-restart: no
-# gpuq-after: sf99_017_obstacle_b1_1280
+# gpuq-after: 
 # gpuq-blockedby: 
 source /home/workstation/oskar/synthetic_apple_flowers/scripts/gpuq_jobs/lib.sh
 export PYTORCH_ALLOC_CONF=expandable_segments:True
