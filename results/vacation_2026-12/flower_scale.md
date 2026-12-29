@@ -39,3 +39,8 @@ does not grow.
 ONNX for Orin timing (oskar_assets/models/flower_yolo11m_v1/): flower_yolo11m_v1_2560x1632(_fp16).onnx and
 _3072x1952(_fp16).onnx, same weights and I/O as the 1920x1216 files (Ultralytics letterbox). FP16 (onnx_to_fp16
 --block Resize) vs FP32 on 3 ZED frames: same detections, box diff <= 0.58 px, score diff <= 0.009.
+
+Orin (oskar_mapping, 773559d): GPU / detect() 1920 38 / 68 ms, 2560 66 / 118 ms, 3072 98 / 173 ms. 2560 at 5 Hz fits
+the budget (~33 % GPU + ~18 % obstacles, ~200 ms latency); 3072 at 3 Hz borderline (~250 ms). 1920 stays default until
+a live test. ZED X currently not detected on the Orin side ("No ZED detected" after reboot): needs the user, likely
+physical.
