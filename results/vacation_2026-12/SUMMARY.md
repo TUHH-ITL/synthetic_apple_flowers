@@ -165,3 +165,33 @@ Brief: PROMPTS.md (first block) + INPUTS.md. Visuals per day in `visuals/<date>/
 **Infra**: disk 209 GB free at 20:22. GPU0 idle since 17:20 (agreed with oskar_mapping). No failures of mine.
 
 **Next**: fruitlet work is at diminishing returns from render variety; remaining zero-shot gap is fruitlet shape (early elongated, darker). Decide tomorrow between a shape-variety asset arm and closing item 1b; check oskar_mapping feedback on assets/models.
+
+## 2026-12-29
+**Obstacles: faster Orin model**
+- oskar_mapping asked for lower obstacle latency. Real ZED X test frames, scored at the deployed input size (the earlier "real IoU" figures were at 1920 input; re-scored and corrected):
+  - b2 v1 at 1280x800, 3 seeds: wood 0.779, post 0.880, wire 0.841, wire recall 0.897.
+  - b2 v1 run at 960x608 without retraining: 0.760 / 0.875 / 0.811 / 0.874.
+  - b2 trained at 960 (sf99_018/020), 3 seeds: 0.777 / 0.888 / 0.820 / 0.889.
+  - b1 at 960 (sf99_019): 0.714 / 0.830 / 0.815 / 0.874; not packaged (wood/post loss too large).
+- Delivered oskar_assets/models/obstacle_segformer_b2_v2_960 (seed 42, wire recall 0.897; ONNX FP32 + FP16). Also added 960x608 exports to b2_v1. Orin (oskar_mapping): 35.8 ms vs 61.6 ms at 1280; v2_960 is now the Orin default. Notes in obstacle_speed.md.
+- Convention fixed with oskar_mapping: stretch the full 1920x1200 frame to the input size, no letterbox (their letterbox bug fixed on their side, staleness now ~0.5 s). Written into the READMEs.
+- sf99_017 (b1 at 1280) stopped on purpose once 960 was chosen; it sits in failed/.
+
+**Flowers: scale at deployment (oskar_mapping's request)**
+- Training flowers are bigger than ZED X flowers (median 77 vs 42 px).
+- Fine-tuning at ZED scale (imgsz 640, sf99_021) gives no gain: k-fold segm AP 31.1 vs 34.6 for the v1 recipe. The deploy run (sf99_022) was stopped on purpose.
+- Upscaled input instead: same v1 weights exported at 2560x1632 and 3072x1952 (FP32 + FP16; FP16 box diff <= 0.58 px).
+  - ZED 15 frames, detections >= 0.25 / >= 0.5: 1920 241/195, 2560 237/201, 3072 252/219. The extra detections are mostly real small flowers (crop sheets in flower_scale/).
+  - Orin GPU / detect(): 1920 38/68 ms, 2560 66/118, 3072 98/173.
+  - 1920 stays the default until a live test. Notes in flower_scale.md and model.yaml.
+- New scripts/compare_flower_zed.py.
+
+**Fruitlets**: on hold. oskar_mapping says v2 is good enough.
+
+**Hardware (needs you)**: the ZED X is not detected on the Orin after a reboot ("No ZED detected", reported by oskar_mapping). Probably a cable/GMSL problem.
+
+**Obstacles labels**: no new CVAT labels (4228 shapes).
+
+**Infra**: disk 205 GB free at 20:22. GPU0 idle since ~13:50 (agreed with oskar_mapping). Mine in failed/: sf99_017 and sf99_022, both stopped on purpose.
+
+**Next**: nothing open from oskar_mapping. Candidates: obstacle labels if CVAT grows; flower live test at 2560 once the ZED X is back.
