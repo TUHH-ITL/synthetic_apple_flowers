@@ -22,3 +22,13 @@ input size (scripts/eval_obstacle_sizes.py). Checkpoints are picked on these fra
   Training at 960x608 recovers wood and post fully and most of the wire recall (0.889 vs 0.874 untrained-for-size,
   0.897 at 1280x800); wire IoU stays ~0.02 below 1280x800. The delivered s42 has the highest wire recall of the
   three; it stays.
+
+## Wood split: thick vs twig (2026-12-30)
+Real ZED X test (5 frames), scripts/eval_obstacle_wood_split.py. Labels have one wood class; a labelled wood pixel is twig when its local branch width is < 12 px at 1920x1200, and every pixel is assigned to the part of the nearest labelled wood pixel. Twigs are 22 % of labelled wood pixels.
+
+| Model | Input | Thick IoU | Thick recall | Twig IoU | Twig recall |
+|---|---|---|---|---|---|
+| b2 v1 (s42) | 1280x800 | 0.833 | 0.847 | 0.631 | 0.738 |
+| b2 v2_960 (s42, Orin default) | 960x608 | 0.820 | 0.841 | 0.613 | 0.692 |
+
+Twigs are the weak part of both models (IoU ~0.62 vs ~0.83). The 960 input loses mainly twig recall (-4.6 points); thick wood is almost unchanged. Single seed each; the 3-seed wood spread is about +-0.01.
