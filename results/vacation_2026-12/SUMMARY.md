@@ -195,3 +195,17 @@ Brief: PROMPTS.md (first block) + INPUTS.md. Visuals per day in `visuals/<date>/
 **Infra**: disk 205 GB free at 20:22. GPU0 idle since ~13:50 (agreed with oskar_mapping). Mine in failed/: sf99_017 and sf99_022, both stopped on purpose.
 
 **Next**: nothing open from oskar_mapping. Candidates: obstacle labels if CVAT grows; flower live test at 2560 once the ZED X is back.
+
+## 2026-12-30
+**Obstacles**
+- Wood IoU split thick vs twig (a metric missing so far; new eval_obstacle_wood_split.py). Real ZED X test, 5 frames, single seed each. Twig = labelled width under 12 px at 1920x1200; twigs are 22 % of wood pixels.
+  - v1 at 1280: thick 0.833 (recall 0.847), twig 0.631 (0.738).
+  - v2_960 at 960: thick 0.820 (0.841), twig 0.613 (0.692).
+  - Twigs are the weak part of both models. 960 costs mainly twig recall (-4.6 points). Sent to oskar_mapping as FYI (f686f39).
+- No new CVAT labels (4228 shapes).
+
+**Vacation log page** caught up: entries 12-25 to 12-29 with an obstacle v1 vs v2_960 sheet on a ZED X test frame, flowers found only at 3072 input, fruitlet v2 on a CMU frame (4ac3dca).
+
+**Infra**: disk 204 GB free at 20:22. GPU0 idle all day (no open requests; agreed with oskar_mapping). No new failures.
+
+**Next**: nothing open from oskar_mapping. Twig recall is the obstacle model's weak point if Isaac shows twig contacts.
