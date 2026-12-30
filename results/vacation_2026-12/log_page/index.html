@@ -26,8 +26,14 @@ p{max-width:70ch}footer{padding:40px 16px;color:var(--mute);font-size:14px}
 <footer class="w">Source: results/vacation_2026-12/SUMMARY.md and visuals/. Images are Cycles CPU test renders.</footer>
 <script>
 {
-const status = "Latest 2026-12-30: faster obstacle model (36 ms on the Orin) is the default; flower, fruitlet v2 and obstacle models all run on the Orin. ZED X camera not detected on the Orin since a reboot: needs you.";
+const status = "Latest 2026-12-30 20:30: all three models run on the Orin; twigs are the obstacle model's weak point. ZED X camera not detected on the Orin since a reboot: needs you.";
 const days = [
+ {date:"2026-12-30", title:"Twigs are the weak part of the obstacle model",
+  points:[
+   "Wood IoU split by branch width on the 5 real ZED X test frames (twig = under 12 px wide at full resolution, 22 % of wood pixels).",
+   "1280 model: thick wood 0.833, twigs 0.631. Faster 960 model (Orin default): thick 0.820, twigs 0.613; it loses mainly twig recall (0.738 to 0.692).",
+   "No new labels; GPU0 idle, no open requests."],
+  imgs:[]},
  {date:"2026-12-29", title:"Faster obstacle model, flower scale study",
   points:[
    "Obstacle model trained at 960x608 (obstacle_segformer_b2_v2_960): 36 ms on the Orin vs 62 ms at 1280x800, now the Orin default. Real ZED X test, 3 seeds: wood 0.777, post 0.888, wire IoU 0.820, wire recall 0.889 (1280 model: 0.779 / 0.880 / 0.841 / 0.897). The delivered seed has wire recall 0.897.",
