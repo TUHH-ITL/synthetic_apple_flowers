@@ -1,0 +1,2 @@
+obstacle_v1_vs_v2_960.jpg: ZED X test frame (frame_000440): image, label (dark = ignore), b2 v1 at 1280x800, b2 v2_960 at 960x608. Orange wood, yellow post, magenta wire. v2_960 adds a few false wire blobs in the grass.
+flower_only_3072.jpg: flower detections found only when the ZED frame is enlarged to 3072 px (not at 1920), score in yellow; mostly real small flowers and buds.

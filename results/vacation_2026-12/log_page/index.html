@@ -26,8 +26,44 @@ p{max-width:70ch}footer{padding:40px 16px;color:var(--mute);font-size:14px}
 <footer class="w">Source: results/vacation_2026-12/SUMMARY.md and visuals/. Images are Cycles CPU test renders.</footer>
 <script>
 {
-const status = "Latest 2026-12-24 20:30: YOLO k-fold re-scored fairly (trails Mask R-CNN by 2-5 AP); obstacle model on the Orin; fruitlet set rendered; 4 jobs on GPU0.";
+const status = "Latest 2026-12-30: faster obstacle model (36 ms on the Orin) is the default; flower, fruitlet v2 and obstacle models all run on the Orin. ZED X camera not detected on the Orin since a reboot: needs you.";
 const days = [
+ {date:"2026-12-29", title:"Faster obstacle model, flower scale study",
+  points:[
+   "Obstacle model trained at 960x608 (obstacle_segformer_b2_v2_960): 36 ms on the Orin vs 62 ms at 1280x800, now the Orin default. Real ZED X test, 3 seeds: wood 0.777, post 0.888, wire IoU 0.820, wire recall 0.889 (1280 model: 0.779 / 0.880 / 0.841 / 0.897). The delivered seed has wire recall 0.897.",
+   "SegFormer-B1 at 960 was faster on CPU but lost wood and post IoU (0.714 / 0.830); not delivered.",
+   "Input convention fixed with oskar_mapping: stretch the full 1920x1200 frame to the model size, no letterbox (their letterbox bug fixed).",
+   "Flowers on the ZED X are smaller than in training (median 42 vs 77 px). Retraining at that scale gave no gain (k-fold AP 31.1 vs 34.6).",
+   "Instead, the flower model on enlarged frames: 15 ZED frames, detections with score >= 0.5: 1920 195, 2560 201, 3072 219; the extra ones are mostly real small flowers. Orin time per frame 68 / 118 / 173 ms. 1920 stays default until a live test.",
+   "ZED X not detected on the Orin after a reboot (oskar_mapping); probably a cable, needs you."],
+  imgs:[
+   ["2026-12-29/obstacle_v1_vs_v2_960.jpg","ZED X test frame: label vs 1280 model vs 960 model (orange wood, yellow post, magenta wire). The 960 model adds a few false wire blobs in the grass."],
+   ["2026-12-29/flower_only_3072.jpg","Flowers found only when the ZED frame is enlarged to 3072 px (score in yellow): mostly real small flowers and buds, some sky/leaf false hits."]]},
+ {date:"2026-12-28", title:"Fruitlet model v2 delivered",
+  points:[
+   "Fruitlet v2: pretrained on two render sets, fine-tuned on real FEM images plus blossom negatives. FEM AP 61.7 (same as v1), 0 false detections on ZED blossom frames, 0.55 per frame on 20 Basler bloom frames (v1: 14.5). On the Orin 38 ms GPU, 59 ms per frame; integrated by oskar_mapping.",
+   "A third render orchard and scale augmentation gave no further gain (within seed spread); no v3.",
+   "No new obstacle labels in CVAT."],
+  imgs:[["2026-12-28/fruitlet_v2_check.jpg","Fruitlet v2 on a CMU real frame (fruitlet stage): yellow boxes, red masks."]]},
+ {date:"2026-12-27", title:"Fruitlet render variants, obstacle seeds",
+  points:[
+   "Fruitlet v2 render (one growth stage per cluster, FEM colours) was not better than v1 after fine-tuning; v1 kept.",
+   "Few-shot curve: with 10 real FEM images, synthetic pretraining reaches FEM AP 38-43 vs 18 from COCO; it needs about a third of the real labels for the same AP.",
+   "All fruitlet models undercount clusters by about 2.6 of 7.4 fruitlets.",
+   "Obstacle model seed repeats: wood 0.795, post 0.863, wire 0.859, wire recall 0.914, all within +-0.01."],
+  imgs:[]},
+ {date:"2026-12-26", title:"Tree A/B closed, fruitlet scale gap found",
+  points:[
+   "Tree A/B over 3 seeds: all arms 9.7-11.4 segm AP; scanned trees stay default, flower model unchanged.",
+   "Fruitlet zero-shot gap: rendered fruitlets are 1.1 % of image width vs 5.9 % in the real FEM images. Crops to real scale started.",
+   "Synthetic pretraining before FEM fine-tuning: 62.1 vs 61.2 AP (3 seeds, ahead on every seed)."],
+  imgs:[]},
+ {date:"2026-12-25", title:"Flower model delivered to the Orin",
+  points:[
+   "Flower model flower_yolo11m_v1 (synthetic pretrain, all 15 real frames) delivered as ONNX FP32 + FP16; on the Orin 38 ms GPU, 66-73 ms per frame end to end. k-fold proxy 34.6 segm AP.",
+   "Interim fruitlet model v0 (FEM AP 61.3) on the Orin at 38 ms; fires on buds in blossom frames, fixed later by v2.",
+   "Scene realism and bloom ageing arms rendered and trained; no zero-shot gain beyond noise."],
+  imgs:[]},
  {date:"2026-12-24", title:"Fair YOLO scores, obstacle model on the Orin, fruitlet renders",
   points:[
    "YOLO k-fold numbers were optimistic: the checkpoint was picked on the test frames. Scored fairly (final weights), YOLO trails Mask R-CNN by 2-5 AP (all real data 34.6 vs 36.5). It stays the Orin model because Mask R-CNN does not build in TensorRT.",

@@ -1,0 +1,1 @@
+fruitlet_v2_check.jpg: fruitlet_yolo11m_v2 on a CMU real frame (package check.jpg, downsized).
