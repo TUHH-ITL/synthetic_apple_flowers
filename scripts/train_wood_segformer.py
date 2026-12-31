@@ -48,6 +48,7 @@ STD = np.array([0.229, 0.224, 0.225], np.float32)
 IGNORE = 255
 CLASSES = {"wood": ["background", "wood"], "obstacle": ["background", "wood", "post", "wire"]}
 MODE = "wood"  # set from --classes in main()
+THIN = (0.0, 0)  # (extra CE weight, opening kernel in input px) for thin wood; set from --thin-weight in main()
 
 
 def frames(ds, val_frac, seed):
@@ -135,8 +136,18 @@ class WoodSet(torch.utils.data.Dataset):
 
 def loss_fn(logits, target):
     logits = F.interpolate(logits, size=target.shape[-2:], mode="bilinear", align_corners=False)
-    ce = F.cross_entropy(logits, target, ignore_index=IGNORE)
     valid = (target != IGNORE).float()
+    if THIN[0] > 0:
+        # Thin wood (twigs) = wood pixels removed by a morphological opening
+        # with a k x k kernel, i.e. structures narrower than k input pixels.
+        k = THIN[1]
+        wood = (target == 1).float()[:, None]
+        opened = F.max_pool2d(-F.max_pool2d(-wood, k, 1, k // 2), k, 1, k // 2)
+        w = 1 + THIN[0] * (wood - opened).clamp(min=0)[:, 0]
+        ce_px = F.cross_entropy(logits, target, ignore_index=IGNORE, reduction="none")
+        ce = (ce_px * w * valid).sum() / (w * valid).sum().clamp(min=1)
+    else:
+        ce = F.cross_entropy(logits, target, ignore_index=IGNORE)
     prob = logits.softmax(1)
     dice = 0.0
     fg = range(1, logits.shape[1])
@@ -218,12 +229,20 @@ def main():
     ap.add_argument("--backdrop", choices=("ignore", "background"), default="ignore",
                     help="HDRI backdrop pixels: left out of the loss, or trained as not-wood. Ignoring "
                          "them left sky, sun and ground predicted as wood on the lit Isaac frames.")
+    ap.add_argument("--thin-weight", type=float, default=0.0,
+                    help="extra cross-entropy weight on thin wood pixels (0 = off; 2 makes them count 3x)")
+    ap.add_argument("--thin-px", type=float, default=12.0,
+                    help="thin wood = narrower than this many pixels at 1920 px frame width")
     a = ap.parse_args()
 
     from transformers import SegformerForSemanticSegmentation
 
-    global MODE
+    global MODE, THIN
     MODE = a.classes
+    if a.thin_weight > 0:
+        k = max(3, int(round(a.thin_px * a.size[0] / 1920)) | 1)  # odd kernel
+        THIN = (a.thin_weight, k)
+        print(f"thin wood weight {a.thin_weight} (opening kernel {k} px at input width {a.size[0]})", flush=True)
     names = CLASSES[MODE]
     import time
     t_start = time.time()
