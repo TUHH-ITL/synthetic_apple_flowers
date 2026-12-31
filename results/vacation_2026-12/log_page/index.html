@@ -26,8 +26,13 @@ p{max-width:70ch}footer{padding:40px 16px;color:var(--mute);font-size:14px}
 <footer class="w">Source: results/vacation_2026-12/SUMMARY.md and visuals/. Images are Cycles CPU test renders.</footer>
 <script>
 {
-const status = "Latest 2026-12-30 20:30: all three models run on the Orin; twigs are the obstacle model's weak point. ZED X camera not detected on the Orin since a reboot: needs you.";
+const status = "Latest 2026-12-31 20:30: all three models run on the Orin; a twig-weighted obstacle model was tried and rejected. ZED X camera not detected on the Orin since a reboot: needs you.";
 const days = [
+ {date:"2026-12-31", title:"Twig-weighted obstacle model tried, rejected",
+  points:[
+   "Retrained the faster obstacle model with twigs weighted 3x in the loss (agreed with oskar_mapping), 3 seeds.",
+   "Twig recall 0.706 to 0.736, but mostly by marking more pixels as wood (precision 0.947 to 0.935), and wire recall fell 0.889 to 0.875. Fails the agreed rule; the current model stays."],
+  imgs:[]},
  {date:"2026-12-30", title:"Twigs are the weak part of the obstacle model",
   points:[
    "Wood IoU split by branch width on the 5 real ZED X test frames (twig = under 12 px wide at full resolution, 22 % of wood pixels).",
