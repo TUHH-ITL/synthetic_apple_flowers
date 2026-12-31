@@ -32,3 +32,17 @@ Real ZED X test (5 frames), scripts/eval_obstacle_wood_split.py. Labels have one
 | b2 v2_960 (s42, Orin default) | 960x608 | 0.820 | 0.841 | 0.613 | 0.692 |
 
 Twigs are the weak part of both models (IoU ~0.62 vs ~0.83). The 960 input loses mainly twig recall (-4.6 points); thick wood is almost unchanged. Single seed each; the 3-seed wood spread is about +-0.01.
+
+## Twig-weighted loss (sf99_023/024, 2026-12-31)
+Same recipe as v2_960 with `--thin-weight 2 --thin-px 12` (cross-entropy x3 on wood narrower than 12 px at 1920, found by a 7 px opening at 960 input). Real ZED X test, 960x608, 3 seeds each (42/43/44); acceptance rule agreed with oskar_mapping: twig recall +3 points, no wire recall loss, thick IoU at most -1, wood precision at most -2.
+
+| | v2_960 (3 seeds) | twig-weighted (3 seeds) | change |
+|---|---|---|---|
+| Twig recall | 0.706 (0.692/0.694/0.732) | 0.736 (0.746/0.736/0.725) | +3.0 |
+| Twig IoU | 0.627 | 0.634 | +0.7 |
+| Thick IoU | 0.824 | 0.830 | +0.6 |
+| Wood precision | 0.947 | 0.935 | -1.2 |
+| Wire recall | 0.889 (0.897/0.888/0.881) | 0.875 (0.856/0.882/0.886) | -1.4 |
+| Wire IoU | 0.820 | 0.817 | -0.3 |
+
+Verdict: rejected. The twig recall gain is exactly at the threshold, mostly bought with extra wood pixels (precision down, twig IoU almost unchanged), and wire recall is lower on average (seed 42 lost 4 points; 43/44 within noise). v2_960 stays the Orin default.
