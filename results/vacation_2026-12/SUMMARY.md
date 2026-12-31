@@ -209,3 +209,17 @@ Brief: PROMPTS.md (first block) + INPUTS.md. Visuals per day in `visuals/<date>/
 **Infra**: disk 204 GB free at 20:22. GPU0 idle all day (no open requests; agreed with oskar_mapping). No new failures.
 
 **Next**: nothing open from oskar_mapping. Twig recall is the obstacle model's weak point if Isaac shows twig contacts.
+
+## 2026-12-31
+**Obstacles: twig-weighted loss (rejected)**
+- New `--thin-weight` option in train_wood_segformer.py (default off): cross-entropy x3 on wood narrower than 12 px at 1920. Job sf99_023 (s42) and sf99_024 (s43/44), OK'd by oskar_mapping. Their acceptance rule: twig recall +3 points, no wire recall loss, thick IoU at most -1, wood precision at most -2.
+- Real ZED X test, 960x608, 3 seeds each (v2_960 -> twig-weighted):
+  - twig recall 0.706 -> 0.736 (+3.0); twig IoU 0.627 -> 0.634
+  - thick IoU 0.824 -> 0.830; wood precision 0.947 -> 0.935
+  - wire recall 0.889 -> 0.875 (seed 42 -4 points, 43/44 within noise)
+- Rejected: the twig gain is at the threshold, mostly extra wood pixels, and wire recall is lower on average. v2_960 stays the Orin default; oskar_mapping told (dfe2de7).
+- No new CVAT labels (4228 shapes).
+
+**Infra**: disk 201 GB free at 20:22. GPU0: 1.2 h of my jobs (08:20-10:50), otherwise idle. No new failures.
+
+**Next**: nothing open from oskar_mapping. Final report 2027-01-03.
