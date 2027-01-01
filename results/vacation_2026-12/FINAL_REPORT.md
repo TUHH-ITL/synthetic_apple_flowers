@@ -27,7 +27,8 @@ Mask R-CNN (Detectron2) does not build in TensorRT (ROIAlign data-dependent shap
 ## Isaac assets
 - Package v1.1 at /home/workstation/oskar_assets/v1_1: 6 scanned AppleQSM trees in 2 rows x 3 (2.85-3.33 m), posts (3.14 m), 2 wires per row (1.55-1.66 m and 1.95-1.97 m), irrigation pipes, spec colliders. 0.27 GB, 45 files, check script 0 unresolved references.
 - oskar_mapping scan on v1.1: 0 contacts, recall 54.8 %, precision 92.7 %, error 1.6 cm. Accepted.
-- Brief asked for at least 2 x 6 trees: asked oskar_mapping on 2027-01-01 whether a 2 x 6 v1.2 is wanted (OPEN).
+- Package v1.2 at /home/workstation/oskar_assets/v1_2 (2027-01-01, scripts/extend_isaac_orchard.py): 2 rows x 6 trees as the brief asks. AppleTree_06..11 are rotated copies of the 6 scanned trees (source and angle in MANIFEST/README), each in the other row from its source; own posts; wires (5.9-6.4 m) and pipes rebuilt end to end. 0.27 GB, check OK (per-row counts, unique flower paths, one render per row).
+- oskar_mapping smoke load of v1.2 (Isaac 6.0.1 headless): stage load 1.9 s, 4294 flowers, every tree its own flower instance ids (no overlaps, none 0/1), 117 collision prims hit on all 12 trees. Accepted.
 - Wire heights could not be measured from ZED X depth (monocular depth not metric on the labelled frames); set to 1.60/1.90 m +- 0.08 m.
 
 ## Open problems
