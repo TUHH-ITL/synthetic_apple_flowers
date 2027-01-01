@@ -223,3 +223,15 @@ Brief: PROMPTS.md (first block) + INPUTS.md. Visuals per day in `visuals/<date>/
 **Infra**: disk 201 GB free at 20:22. GPU0: 1.2 h of my jobs (08:20-10:50), otherwise idle. No new failures.
 
 **Next**: nothing open from oskar_mapping. Final report 2027-01-03.
+
+## 2027-01-01
+**Isaac package v1.2 (accepted)**
+- /home/workstation/oskar_assets/v1_2: 2 rows x 6 trees (was 2 x 3), 0.27 GB. The 6 new trees are rotated copies of scanned trees from the other row (60-300 deg about Z), each with its own post; wires and pipe extended between the new posts with 1-2 cm sag. Copies listed in MANIFEST (copy_of, rotation_deg) and README. New extend_isaac_orchard.py (3ae2f47).
+- check_isaac_orchard.py now counts trees/posts/wires/pipes per row, checks flower/fruitlet prim paths are unique (4294) and renders one frame per row (--render). Longest capsule 0.500 m.
+- oskar_mapping smoke load passed: stage 1.9 s, per-tree flower ids with 0 overlaps, 117 colliders hit on all 12 trees. Accepted.
+- Final report draft written (FINAL_REPORT.md, 12b64bc).
+- No new CVAT labels (4228 shapes).
+
+**Infra**: disk 200 GB free at 20:22. GPU0 idle all day. No new failures.
+
+**Next**: final report 2027-01-03.

@@ -26,8 +26,13 @@ p{max-width:70ch}footer{padding:40px 16px;color:var(--mute);font-size:14px}
 <footer class="w">Source: results/vacation_2026-12/SUMMARY.md and visuals/. Images are Cycles CPU test renders.</footer>
 <script>
 {
-const status = "Latest 2026-12-31 20:30: all three models run on the Orin; a twig-weighted obstacle model was tried and rejected. ZED X camera not detected on the Orin since a reboot: needs you.";
+const status = "Latest 2027-01-01 20:30: Isaac orchard package v1.2 (2 rows x 6 trees) accepted by oskar_mapping. ZED X camera not detected on the Orin since a reboot: needs you. Final report on 2027-01-03.";
 const days = [
+ {date:"2027-01-01", title:"Isaac orchard v1.2: 2 rows x 6 trees",
+  points:[
+   "Orchard package grown from 2 x 3 to 2 x 6 trees: the 6 new trees are rotated copies of scanned trees from the other row, each with its own post; wires and irrigation pipe extended between the new posts.",
+   "Check script now counts trees, posts and wires per row, checks flower ids are unique and renders one frame per row. oskar_mapping loaded it in Isaac: stage loads in 1.9 s, all 12 trees collide. Accepted."],
+  imgs:[["2027-01-01/isaac_v1_2_row0.jpg","Row 0: scanned trees 00-02 plus rotated copies (06-08), 6 posts, 2 wires, pipe (Blender Workbench render of the USD)."]]},
  {date:"2026-12-31", title:"Twig-weighted obstacle model tried, rejected",
   points:[
    "Retrained the faster obstacle model with twigs weighted 3x in the loss (agreed with oskar_mapping), 3 seeds.",
