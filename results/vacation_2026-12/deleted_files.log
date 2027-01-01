@@ -21,3 +21,4 @@
 2026-12-25T11:23:10+01:00 deleted results/realism/orchard_realism_bloom.blend (5.3 GB; stale, built from the pre-final realism orchard; replaced by orchard_realism_bloom_v2.blend, regenerable with add_bloom_progress.py --seed 42)
 2026-12-27T00:36:19+01:00 deleted results/fruitlet/orchard_fr_s62_tmp.blend (intermediate, regenerable via build_fruitlet_orchard.sh 62)
 2026-12-28T09:35:18+01:00 deleted results/fruitlet/orchard_fr_s63_tmp.blend (intermediate, regenerable via build_fruitlet_orchard.sh 63)
+2027-01-01T08:27:53+01:00 deleted /home/workstation/oskar_assets/v1_2 (first build of my own extend_isaac_orchard.py, wrong wire radius; rebuilt)

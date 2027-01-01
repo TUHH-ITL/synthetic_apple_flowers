@@ -1,0 +1,2 @@
+isaac_v1_2_row0.jpg: Isaac package v1.2 row 0 (x 0) rendered by check_isaac_orchard.py --render (Blender Workbench): 6 trees (03/04/05 copies at the far end... rotated), 6 posts, 2 wires, pipe.
+isaac_v1_2_row1.jpg: same for row 1 (x -3.5): 6 trees incl. rotated copies of 00/01/02, 6 posts, 2 wires, pipe.
