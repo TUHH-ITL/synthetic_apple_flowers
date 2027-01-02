@@ -44,6 +44,6 @@ GPU0 only, through gpuq; no failures of mine left unhandled (sf99_017 and sf99_0
 Left uncommitted on purpose; your call. `git diff --stat` on 2027-01-02:
 - scripts/generate_dataset.py (+379): wrist-camera flags (`--wrist-distance`, `--wrist-line-of-sight`, `--wrist-elevation`, `--wrist-roll`), `--fruitlet-sheen` and the young-wood/render options used for the fruitlet and obstacle datasets. Worth committing: the delivered fruitlet and obstacle models were trained on data made with them.
 - scripts/generate_orchard.py (+67): `--scan-trees` (scanned skeleton wood, used for the Isaac package) and `--ai-petals`. Worth committing with the above.
-- src/artist_flower_library.py (+73), src/material_setup.py (+210): AI-petal textures (`ai_petals`, `create_ai_petal_material`). Only needed with `--ai-petals`; commit together with generate_orchard.py or drop both.
+- src/artist_flower_library.py (+73), src/material_setup.py (+210): AI-petal textures (`ai_petals`, `create_ai_petal_material`). Only needed with `--ai-petals`; commit together with generate_orchard.py if you keep that option.
 - results/vacation_2026-12/INPUTS.md (+6): contains Drive links; keep out of git.
 - Yours, not touched by me: README.md, pyproject.toml, src/branch_placement.py, src/cluster_generator.py, src/__pycache__, experiments/.
